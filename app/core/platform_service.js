@@ -1,3 +1,4 @@
+import { scryptSync } from "node:crypto";
 import { conflict, notFound, validationError } from "./http/errors.js";
 import { hashPassword, validatePassword } from "./auth/password.js";
 import { sqlNow } from "./storage/database.js";
@@ -24,6 +25,56 @@ export class PlatformService {
 
   seedAdminPermissions() {
     this.permissions.grant("admin", this.allPermissions().map((item) => item.id));
+  }
+
+  ensureDefaultSuperAdmin() {
+    const now = sqlNow();
+    const unit = this.storage.prepare("SELECT id FROM platform_units WHERE organization_id = 1 ORDER BY id LIMIT 1").get();
+    const existing = this.storage.prepare("SELECT id FROM platform_users WHERE username = ? COLLATE NOCASE").get("админ");
+    if (existing) {
+      this.storage.prepare(`UPDATE platform_users SET role_id = 'admin', full_name = ?, is_blocked = 0,
+        is_archived = 0, password_hash = ?, updated_at = ? WHERE id = ?`)
+        .run("Основной супер админ", weakPasswordHash("админ"), now, existing.id);
+      return Number(existing.id);
+    }
+    const result = this.storage.prepare(`INSERT INTO platform_users
+      (organization_id, unit_id, role_id, username, full_name, password_hash, created_at, updated_at)
+      VALUES (1, ?, 'admin', ?, ?, ?, ?, ?)`)
+      .run(unit?.id || null, "админ", "Основной супер админ", weakPasswordHash("админ"), now, now);
+    return Number(result.lastInsertRowid);
+  }
+
+  hasUsers() {
+    return this.storage.prepare("SELECT COUNT(*) AS count FROM platform_users").get().count > 0;
+  }
+
+  ensureRole({ id, name, permissions = [] }) {
+    const now = sqlNow();
+    this.storage.prepare("INSERT OR IGNORE INTO platform_roles(id, name, is_system, created_at, updated_at) VALUES (?, ?, 0, ?, ?)")
+      .run(id, name, now, now);
+    if (permissions.length) this.permissions.grant(id, permissions);
+  }
+
+  ensureUserAccount({ username, fullName, roleId, password, allowWeakPassword = false }) {
+    const existing = this.storage.prepare("SELECT id, username, full_name AS fullName FROM platform_users WHERE username = ? COLLATE NOCASE").get(username);
+    if (existing) return existing;
+    const role = this.storage.prepare("SELECT id FROM platform_roles WHERE id = ? AND is_archived = 0").get(roleId);
+    if (!role) throw notFound("Р РѕР»СЊ РЅРµ РЅР°Р№РґРµРЅР°.");
+    const now = sqlNow();
+    const unit = this.storage.prepare("SELECT id FROM platform_units WHERE organization_id = 1 ORDER BY id LIMIT 1").get();
+    const passwordHash = allowWeakPassword ? weakPasswordHash(password) : hashPassword(password);
+    const result = this.storage.prepare(`INSERT INTO platform_users
+      (organization_id, unit_id, role_id, username, full_name, password_hash, created_at, updated_at)
+      VALUES (1, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(unit?.id || null, role.id, username, fullName, passwordHash, now, now);
+    return { id: Number(result.lastInsertRowid), username, fullName };
+  }
+
+  usersByIds(ids) {
+    const clean = [...new Set(ids.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+    if (!clean.length) return [];
+    const placeholders = clean.map(() => "?").join(",");
+    return this.storage.prepare(`SELECT id, username, full_name AS fullName FROM platform_users WHERE id IN (${placeholders})`).all(...clean);
   }
 
   bootstrapAdmin({ username, fullName, password }) {
@@ -118,4 +169,10 @@ export class PlatformService {
       throw error;
     }
   }
+}
+
+function weakPasswordHash(password) {
+  const salt = Buffer.from("smart-admin-seed-1");
+  const hash = scryptSync(String(password), salt, 64, { N: 16384, r: 8, p: 1 });
+  return `scrypt$16384$8$1$${salt.toString("base64")}$${hash.toString("base64")}`;
 }

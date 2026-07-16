@@ -15,6 +15,7 @@ import { PlatformService } from "./core/platform_service.js";
 import { Router } from "./core/http/router.js";
 import { registerCoreRoutes } from "./core/routes.js";
 import { exampleModule } from "./modules/example/module.js";
+import { administratorsModule } from "./modules/administrators/module.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml" };
@@ -26,7 +27,7 @@ export function createApplication(overrides = {}) {
   runMigrations(storage, "platform", coreMigrations);
   seedPlatform(storage);
 
-  const registry = new ModuleRegistry([exampleModule]);
+  const registry = new ModuleRegistry([administratorsModule, exampleModule]);
   for (const module of registry.modules) runMigrations(storage, module.manifest.id, module.migrations || []);
 
   const permissions = new PermissionService(storage);
@@ -35,6 +36,7 @@ export function createApplication(overrides = {}) {
   const auth = new AuthService(storage, config, permissions);
   const platform = new PlatformService({ storage, permissions, registry, audit });
   platform.seedAdminPermissions();
+  platform.ensureDefaultSuperAdmin();
   const router = new Router({ auth, permissions, config });
   const context = { config, storage, permissions, auth, audit, events, registry, platform };
   registerCoreRoutes(router, context);
