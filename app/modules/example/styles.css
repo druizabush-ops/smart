@@ -1,0 +1,7 @@
+.example-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; align-items: start; }
+.example-items { display: grid; }
+.example-items article { display: flex; justify-content: space-between; gap: 20px; padding: 18px 0; border-bottom: 1px solid var(--line); }
+.example-items article:last-child { border-bottom: 0; }
+.example-items p { margin: 6px 0; color: var(--text-soft); }
+.example-items small { color: var(--muted); }
+@media (max-width: 900px) { .example-layout { grid-template-columns: 1fr; } }

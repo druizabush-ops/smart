@@ -1,0 +1,19 @@
+{
+  "name": "smart-med-platform",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node app/server.js",
+    "dev": "node scripts/start.js --dev",
+    "lan": "node scripts/start.js --lan",
+    "bootstrap-admin": "node scripts/bootstrap-admin.js",
+    "backup": "node scripts/backup.js",
+    "restore": "node scripts/restore.js",
+    "check": "node scripts/check-module-boundaries.js",
+    "test": "node --test --test-concurrency=1"
+  }
+}
