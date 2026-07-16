@@ -1,6 +1,6 @@
 import { conflict, notFound, validationError } from "../../core/http/errors.js";
 import { sqlNow } from "../../core/storage/database.js";
-import { parseDaySchedule, parseMisSettings, parseMonth, parsePayrollInput, parsePayrollSettings, parseStaff } from "./schema.js";
+import { parseAutofill, parseAutofillSettings, parseDaySchedule, parseHoliday, parseMisSettings, parseMonth, parsePayrollInput, parsePayrollSettings, parseStaff } from "./schema.js";
 
 const ADMIN_SEED = [
   { username: "1", fullName: "Администратор 1" },
@@ -40,6 +40,11 @@ export class AdministratorsService {
           VALUES (?, ?, 'Администратор', ?, ?)`).run(user.id, item.fullName, now, now);
       }
       tx.prepare(`INSERT OR IGNORE INTO admin_mis_settings(id, updated_at) VALUES (1, ?)`).run(now);
+      const profiles = tx.prepare("SELECT id, schedule_color AS scheduleColor FROM admin_staff_profiles ORDER BY id").all();
+      const setColor = tx.prepare("UPDATE admin_staff_profiles SET schedule_color = ? WHERE id = ?");
+      profiles.forEach((profile, index) => {
+        if (!profile.scheduleColor) setColor.run(STAFF_COLORS[index % STAFF_COLORS.length], profile.id);
+      });
     });
   }
 
@@ -49,15 +54,19 @@ export class AdministratorsService {
     const staff = this.staffWithUsers();
     const settings = this.settingsForMonth(cleanMonth);
     const schedule = this.repository.scheduleForMonth(cleanMonth);
+    const holidays = this.repository.holidaysForMonth(cleanMonth);
     const inputs = this.repository.payrollInputs(cleanMonth);
     const mis = this.publicMisSettings();
+    const autofillSettings = this.repository.getAutofillSettings();
     return {
       month: cleanMonth,
       staff,
       schedule,
+      holidays,
       settings,
       inputs,
       payroll: calculatePayroll({ staff, schedule, inputs, settings }),
+      autofillSettings,
       mis
     };
   }
@@ -79,6 +88,61 @@ export class AdministratorsService {
       this.events.enqueue({ eventType: "administrators.schedule.updated.v1", producer: "administrators", actorUserId: context.user.id, organizationId: context.user.organization_id, entityId: payload.date, payload: { shifts: payload.shifts.length } }, tx);
     });
     this.audit.record({ actorUserId: context.user.id, action: "schedule.updated", moduleId: "administrators", entityType: "schedule_day", entityId: payload.date, requestId: context.requestId });
+  }
+
+  setHoliday(input, context) {
+    const payload = parseHoliday(input);
+    this.storage.transaction((tx) => {
+      this.repository.setHoliday(payload, context.user.id, tx);
+      this.events.enqueue({ eventType: "administrators.schedule.updated.v1", producer: "administrators", actorUserId: context.user.id,
+        organizationId: context.user.organization_id, entityId: payload.date, payload: { holiday: payload.isHoliday, behavior: payload.behavior } }, tx);
+    });
+    this.audit.record({ actorUserId: context.user.id, action: payload.isHoliday ? "schedule.holiday_set" : "schedule.holiday_removed",
+      moduleId: "administrators", entityType: "schedule_day", entityId: payload.date, requestId: context.requestId });
+    if (!payload.isHoliday) {
+      const month = payload.date.slice(0, 7);
+      const holidays = this.repository.holidaysForMonth(month).map((item) => ({ date: item.workDate, behavior: item.behavior }));
+      this.autofillSchedule({ month, holidays }, context);
+    }
+  }
+
+  autofillSchedule(input, context) {
+    const payload = parseAutofill(input);
+    const autofillSettings = this.repository.getAutofillSettings();
+    const staff = orderStaff(this.repository.listStaff().filter((item) => item.isActive), autofillSettings.staffOrder);
+    if (!staff.length) throw conflict("Нет активных администраторов для заполнения графика.");
+    const storedHolidays = this.repository.holidaysForMonth(payload.month);
+    const decisions = new Map(payload.holidays.map((item) => [item.date, item.behavior]));
+    if (storedHolidays.some((item) => !decisions.has(item.workDate))) {
+      throw validationError("Выберите правило для каждого выходного дня перед заполнением.");
+    }
+    const holidays = new Map(storedHolidays.map((item) => [item.workDate, decisions.get(item.workDate)]));
+    const state = initialRotationState(staff, this.repository.recentScheduleBefore(`${payload.month}-01`, autofillSettings.fullShiftRunDays), autofillSettings.fullShiftRunDays);
+    const shifts = [];
+    for (const date of datesInMonth(payload.month)) {
+      const holidayBehavior = holidays.get(date);
+      if (!holidayBehavior) shifts.push({ date, staffId: staff[state.staffIndex].id, shiftType: "full" });
+      if (!holidayBehavior || holidayBehavior === "consume") advanceRotation(state, staff.length, autofillSettings.fullShiftRunDays);
+    }
+    addWeeklyHalfShifts({ month: payload.month, staff, shifts, holidays, repository: this.repository, weekdays: autofillSettings.halfShiftWeekdays });
+    this.storage.transaction((tx) => {
+      this.repository.updateHolidayBehaviors(payload.holidays, context.user.id, tx);
+      this.repository.replaceMonthSchedule(payload.month, shifts, context.user.id, tx);
+      this.events.enqueue({ eventType: "administrators.schedule.autofilled.v1", producer: "administrators", actorUserId: context.user.id,
+        organizationId: context.user.organization_id, entityId: payload.month, payload: { shifts: shifts.length, holidays: storedHolidays.length } }, tx);
+    });
+    this.audit.record({ actorUserId: context.user.id, action: "schedule.autofilled", moduleId: "administrators",
+      entityType: "schedule_month", entityId: payload.month, requestId: context.requestId });
+    return { shifts: shifts.length, holidays: storedHolidays.length };
+  }
+
+  saveAutofillSettings(input, context) {
+    const payload = parseAutofillSettings(input);
+    const knownStaff = new Set(this.repository.listStaff().map((item) => item.id));
+    if (payload.staffOrder.some((id) => !knownStaff.has(id))) throw validationError("В последовательности указан неизвестный администратор.");
+    this.repository.saveAutofillSettings(payload, context.user.id);
+    this.audit.record({ actorUserId: context.user.id, action: "schedule.autofill_settings_updated", moduleId: "administrators",
+      entityType: "schedule_setting", entityId: "autofill", requestId: context.requestId });
   }
 
   savePayrollSettings(input, context) {
@@ -131,10 +195,23 @@ export class AdministratorsService {
 
   staffWithUsers() {
     const staff = this.repository.listStaff();
-    const users = new Map(this.platform.usersByIds(staff.map((item) => item.platformUserId)).map((user) => [user.id, user]));
-    return staff.map((item) => ({ ...item, username: users.get(item.platformUserId)?.username || "" }));
+    const userIds = staff.map((item) => item.platformUserId);
+    const users = new Map(this.platform.usersByIds(userIds).map((user) => [user.id, user]));
+    const employees = new Map(this.platform.employeeProfilesByUserIds(userIds).map((employee) => [employee.userId, employee]));
+    return staff.map((item) => {
+      const employee = employees.get(item.platformUserId);
+      return {
+        ...item,
+        displayName: employee?.fullName || item.displayName,
+        employeeLinked: Boolean(employee),
+        employeeId: employee?.id || null,
+        username: users.get(item.platformUserId)?.username || ""
+      };
+    });
   }
 }
+
+const STAFF_COLORS = ["#2f80ed", "#9b51e0", "#f2994a", "#27ae60", "#eb5757", "#00a3a3", "#d14d91", "#6b7280"];
 
 export function calculatePayroll({ staff, schedule, inputs, settings }) {
   const inputByStaff = new Map(inputs.map((input) => [Number(input.staffId), input]));
@@ -250,4 +327,86 @@ function roundPlan(value, digits) {
 
 function buildRenovatioUrl(settings, method) {
   return [settings.baseUrl, settings.apiVersion, method].filter(Boolean).join("/");
+}
+
+function initialRotationState(staff, recent, runLength) {
+  if (!recent.length) return { staffIndex: 0, dayInRun: 0 };
+  const latestStaffId = Number(recent[0].staffId);
+  const staffIndex = Math.max(0, staff.findIndex((item) => item.id === latestStaffId));
+  const completed = recent.findIndex((item) => Number(item.staffId) !== latestStaffId);
+  const daysWorked = completed === -1 ? recent.length : completed;
+  if (daysWorked >= runLength) return { staffIndex: (staffIndex + 1) % staff.length, dayInRun: 0 };
+  return { staffIndex, dayInRun: daysWorked };
+}
+
+function advanceRotation(state, staffCount, runLength) {
+  state.dayInRun += 1;
+  if (state.dayInRun >= runLength) {
+    state.staffIndex = (state.staffIndex + 1) % staffCount;
+    state.dayInRun = 0;
+  }
+}
+
+function datesInMonth(month) {
+  const [year, monthNumber] = month.split("-").map(Number);
+  const total = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+  return Array.from({ length: total }, (_, index) => `${month}-${String(index + 1).padStart(2, "0")}`);
+}
+
+function addWeeklyHalfShifts({ month, staff, shifts, holidays, repository, weekdays }) {
+  const monthDates = datesInMonth(month);
+  const monthStart = monthDates[0];
+  const monthEnd = addDays(monthDates.at(-1), 1);
+  const rangeStart = startOfWeek(monthStart);
+  const rangeEnd = addDays(startOfWeek(monthDates.at(-1)), 7);
+  const outside = repository.scheduleBetween(rangeStart, rangeEnd)
+    .filter((shift) => shift.shiftType === "half" && (shift.workDate < monthStart || shift.workDate >= monthEnd));
+  const halfCounts = new Map(staff.map((item) => [item.id, outside.filter((shift) => Number(shift.staffId) === item.id).length]));
+  const fullByDate = new Map(shifts.filter((shift) => shift.shiftType === "full").map((shift) => [shift.date, shift.staffId]));
+
+  for (let weekStart = rangeStart; weekStart < rangeEnd; weekStart = addDays(weekStart, 7)) {
+    const weekEnd = addDays(weekStart, 7);
+    const existing = outside.filter((shift) => shift.workDate >= weekStart && shift.workDate < weekEnd);
+    const usedDates = new Set(existing.map((shift) => shift.workDate));
+    const needed = Math.max(0, weekdays.length - existing.length);
+    const candidates = preferredWeekDates(weekStart, weekdays).filter((date) => date >= monthStart && date < monthEnd && !holidays.has(date) && !usedDates.has(date));
+    for (let index = 0; index < needed; index += 1) {
+      const availableStaff = [...staff].sort((a, b) => (halfCounts.get(a.id) - halfCounts.get(b.id)) || a.id - b.id);
+      let selected = null;
+      for (const person of availableStaff) {
+        const date = candidates.find((candidate) => !usedDates.has(candidate) && fullByDate.get(candidate) !== person.id);
+        if (date) { selected = { date, person }; break; }
+      }
+      if (!selected) break;
+      shifts.push({ date: selected.date, staffId: selected.person.id, shiftType: "half" });
+      usedDates.add(selected.date);
+      halfCounts.set(selected.person.id, halfCounts.get(selected.person.id) + 1);
+    }
+  }
+}
+
+function preferredWeekDates(weekStart, weekdays) {
+  return weekdays.map((day) => addDays(weekStart, (day + 6) % 7));
+}
+
+function startOfWeek(date) {
+  const value = new Date(`${date}T00:00:00.000Z`);
+  const offset = (value.getUTCDay() + 6) % 7;
+  value.setUTCDate(value.getUTCDate() - offset);
+  return value.toISOString().slice(0, 10);
+}
+
+function addDays(date, amount) {
+  const value = new Date(`${date}T00:00:00.000Z`);
+  value.setUTCDate(value.getUTCDate() + amount);
+  return value.toISOString().slice(0, 10);
+}
+
+function orderStaff(staff, configuredOrder) {
+  const positions = new Map(configuredOrder.map((id, index) => [Number(id), index]));
+  return [...staff].sort((a, b) => {
+    const aPosition = positions.has(a.id) ? positions.get(a.id) : Number.MAX_SAFE_INTEGER;
+    const bPosition = positions.has(b.id) ? positions.get(b.id) : Number.MAX_SAFE_INTEGER;
+    return aPosition - bPosition || a.id - b.id;
+  });
 }

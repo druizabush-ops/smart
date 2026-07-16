@@ -121,12 +121,17 @@ async function renderSettings(content) {
   const data = await api("/api/admin");
   const moduleSettings = modules.filter((item) => item.settings && can(item.settings.permission)).sort((a, b) => (a.settings.order || 1000) - (b.settings.order || 1000));
   content.innerHTML = `<header class="page-header"><div><p class="eyebrow">Платформа</p><h1>Настройки</h1><p>Организация, пользователи и техническое состояние.</p></div>${can("platform.backup.manage") ? "<button id=\"backupButton\" type=\"button\">Создать backup</button>" : ""}</header>
-    <div class="settings-tabs" role="tablist"><button class="active" data-tab="organization">Организация</button><button data-tab="users">Пользователи</button><button data-tab="roles">Роли</button>${moduleSettings.length ? '<button data-tab="modules">Модули</button>' : ""}<button data-tab="system">Система</button></div>
+    <div class="settings-tabs" role="tablist"><button class="active" data-tab="organization">Организация</button><button data-tab="users">Пользователи</button><button data-tab="employees">Сотрудники</button><button data-tab="roles">Роли</button>${moduleSettings.length ? '<button data-tab="modules">Модули</button>' : ""}<button data-tab="system">Система</button></div>
     <section id="settingsBody" class="section"></section>`;
   const body = document.querySelector("#settingsBody");
   const views = {
     organization: () => { body.innerHTML = `<form id="organizationForm" class="form-grid"><label>Название<input name="name" value="${escapeHtml(data.organization.name)}" required></label><label>Юридическое название<input name="legalName" value="${escapeHtml(data.organization.legalName)}"></label><label>Телефон<input name="phone" value="${escapeHtml(data.organization.phone)}"></label><label>Email<input name="email" type="email" value="${escapeHtml(data.organization.email)}"></label><div class="form-actions"><button type="submit" ${can("platform.settings.manage") ? "" : "disabled"}>Сохранить</button></div></form>`; bindOrganization(); },
-    users: () => { body.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Сотрудник</th><th>Логин</th><th>Роль</th><th>Статус</th></tr></thead><tbody>${data.users.map((user) => `<tr><td>${escapeHtml(user.fullName)}</td><td>${escapeHtml(user.username)}</td><td>${escapeHtml(user.roleId)}</td><td>${user.isBlocked ? "Заблокирован" : "Активен"}</td></tr>`).join("")}</tbody></table></div>${can("platform.users.manage") ? userForm(data) : ""}`; bindUserForm(); },
+    users: () => {
+      const employeeByUser = new Map(data.employees.map((employee) => [Number(employee.userId), employee]));
+      body.innerHTML = `<div class="settings-note"><strong>Пароли защищены</strong><span>Система хранит только криптографические хеши. Текущие пароли нельзя посмотреть или восстановить.</span></div><div class="table-wrap"><table><thead><tr><th>Имя пользователя</th><th>Логин</th><th>Пароль</th><th>Роль</th><th>Сотрудник</th><th>Статус</th></tr></thead><tbody>${data.users.map((user) => { const employee = employeeByUser.get(Number(user.id)); return `<tr class="${employee ? "" : "user-unlinked"}"><td>${escapeHtml(user.fullName)}</td><td>${escapeHtml(user.username)}</td><td><span class="password-protected" title="Исходный пароль не хранится">••••••••</span></td><td>${escapeHtml(user.roleId)}</td><td>${employee ? escapeHtml(employee.fullName) : '<span class="unlinked-badge">Не привязан</span>'}</td><td>${user.isBlocked ? "Заблокирован" : "Активен"}</td></tr>`; }).join("")}</tbody></table></div>${can("platform.users.manage") ? userForm(data) : ""}`;
+      bindUserForm();
+    },
+    employees: () => { body.innerHTML = `<div class="table-wrap"><table><thead><tr><th>ФИО</th><th>Пользователь</th><th>Дата рождения</th><th>Работает с</th><th>Телефон</th><th>Email</th><th></th></tr></thead><tbody>${data.employees.map((employee) => `<tr><td>${escapeHtml(employee.fullName)}</td><td>${escapeHtml(employee.username)}</td><td>${formatDate(employee.birthDate)}</td><td>${formatDate(employee.employmentStartDate)}</td><td>${escapeHtml(employee.phone || "—")}</td><td>${escapeHtml(employee.email || "—")}</td><td>${can("platform.users.manage") ? `<button class="icon-button" type="button" data-edit-employee="${employee.id}" title="Редактировать" aria-label="Редактировать">✎</button>` : ""}</td></tr>`).join("") || '<tr><td colspan="7" class="muted">Сотрудников пока нет.</td></tr>'}</tbody></table></div>${can("platform.users.manage") ? employeeForm(data) : ""}`; bindEmployeeForm(data); },
     roles: () => { body.innerHTML = `<div class="role-list">${data.roles.map((role) => `<article><header><strong>${escapeHtml(role.name)}</strong><code>${escapeHtml(role.id)}</code></header><div>${role.permissions.map((id) => `<span>${escapeHtml(data.permissions.find((item) => item.id === id)?.label || id)}</span>`).join("") || '<span class="muted">Нет разрешений</span>'}</div></article>`).join("")}</div>`; },
     modules: () => { body.innerHTML = `<div class="module-settings-list">${moduleSettings.map((item) => `<a href="${item.settings.path}" data-link><span><strong>${escapeHtml(item.settings.label)}</strong><small>${escapeHtml(item.label)} · ${escapeHtml(item.version)}</small></span><span aria-hidden="true">→</span></a>`).join("")}</div>`; bindLinks(); },
     system: () => { body.innerHTML = `<dl class="system-list"><div><dt>Версия платформы</dt><dd>0.1.0</dd></div><div><dt>Модули</dt><dd>${modules.map((item) => `${escapeHtml(item.label)} ${item.version}`).join(", ")}</dd></div><div><dt>Миграции</dt><dd>${data.migrations.length} применено</dd></div><div><dt>Последние события аудита</dt><dd>${data.audit.length}</dd></div></dl><form id="moduleOrderForm" class="order-form"><h3>Порядок модулей</h3>${modules.map((item, index) => `<label>${escapeHtml(item.label)}<input type="number" min="1" name="${item.id}" value="${Math.max(1, data.sidebarOrder.indexOf(item.id) + 1 || index + 1)}"></label>`).join("")}<button type="submit" ${can("platform.settings.manage") ? "" : "disabled"}>Сохранить порядок</button></form>`; bindSidebarOrder(); }
@@ -140,12 +145,50 @@ function userForm(data) {
   return `<form id="userForm" class="inline-form"><h3>Новый пользователь</h3><input name="fullName" placeholder="Полное имя" required><input name="username" placeholder="Логин" required><input name="password" type="password" placeholder="Пароль от 12 символов" required><select name="roleId">${data.roles.map((role) => `<option value="${role.id}">${escapeHtml(role.name)}</option>`).join("")}</select><select name="unitId">${data.units.map((unit) => `<option value="${unit.id}">${escapeHtml(unit.name)}</option>`).join("")}</select><button type="submit">Добавить</button></form>`;
 }
 
+function employeeForm(data, employee = null) {
+  const linkedIds = new Set(data.employees.filter((item) => item.id !== employee?.id).map((item) => Number(item.userId)));
+  const users = data.users.filter((user) => !user.isArchived && !linkedIds.has(Number(user.id)));
+  return `<form id="employeeForm" class="employee-form"><h3>${employee ? "Редактировать сотрудника" : "Привязать сотрудника к пользователю"}</h3><input type="hidden" name="employeeId" value="${employee?.id || ""}"><label>Пользователь<select name="userId" required><option value="">Выберите пользователя</option>${users.map((user) => `<option value="${user.id}" ${Number(employee?.userId) === Number(user.id) ? "selected" : ""}>${escapeHtml(user.fullName)} · ${escapeHtml(user.username)}</option>`).join("")}</select></label><label>ФИО<input name="fullName" maxlength="200" value="${escapeHtml(employee?.fullName || "")}" required></label><label>Дата рождения<input name="birthDate" type="date" value="${escapeHtml(employee?.birthDate || "")}"></label><label>Дата начала работы<input name="employmentStartDate" type="date" value="${escapeHtml(employee?.employmentStartDate || "")}" required></label><label>Телефон<input name="phone" type="tel" maxlength="40" value="${escapeHtml(employee?.phone || "")}"></label><label>Email<input name="email" type="email" maxlength="254" value="${escapeHtml(employee?.email || "")}"></label><div class="form-actions"><button type="submit">${employee ? "Сохранить" : "Добавить сотрудника"}</button>${employee ? '<button class="secondary" id="cancelEmployeeEdit" type="button">Отмена</button>' : ""}</div></form>`;
+}
+
 function bindOrganization() {
   document.querySelector("#organizationForm")?.addEventListener("submit", async (event) => { event.preventDefault(); await api("/api/admin/organization", { method: "PUT", body: JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))) }); notify("Настройки сохранены"); session.organization.name = event.currentTarget.elements.name.value; shellView(); navigate("/settings", true); });
 }
 
 function bindUserForm() {
   document.querySelector("#userForm")?.addEventListener("submit", async (event) => { event.preventDefault(); await api("/api/admin/users", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))) }); notify("Пользователь создан"); renderSettings(document.querySelector("#content")); });
+}
+
+function bindEmployeeForm(data) {
+  const showForm = (employee = null) => {
+    document.querySelector("#employeeForm")?.replaceWith(fragment(employeeForm(data, employee)));
+    bindEmployeeForm(data);
+  };
+  document.querySelectorAll("[data-edit-employee]").forEach((button) => button.addEventListener("click", () => {
+    showForm(data.employees.find((item) => Number(item.id) === Number(button.dataset.editEmployee)));
+  }));
+  document.querySelector("#cancelEmployeeEdit")?.addEventListener("click", () => showForm());
+  document.querySelector("#employeeForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const payload = Object.fromEntries(new FormData(event.currentTarget));
+    const employeeId = payload.employeeId;
+    delete payload.employeeId;
+    await api(employeeId ? `/api/admin/employees/${employeeId}` : "/api/admin/employees", { method: employeeId ? "PUT" : "POST", body: JSON.stringify(payload) });
+    notify(employeeId ? "Данные сотрудника сохранены" : "Сотрудник привязан к пользователю");
+    await renderSettings(document.querySelector("#content"));
+    document.querySelector('[data-tab="employees"]')?.click();
+  });
+}
+
+function fragment(html) {
+  const template = document.createElement("template");
+  template.innerHTML = html.trim();
+  return template.content.firstElementChild;
+}
+
+function formatDate(value) {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("ru-RU", { timeZone: "UTC" }).format(new Date(`${value}T00:00:00Z`));
 }
 
 function bindSidebarOrder() {

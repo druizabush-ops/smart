@@ -23,7 +23,7 @@ test("empty storage migrates and health endpoint responds", async (t) => {
   const response = await fetch(`${baseUrl}/api/health`);
   assert.equal(response.status, 200);
   assert.equal((await response.json()).status, "ok");
-  assert.equal(app.context.storage.prepare("SELECT COUNT(*) AS count FROM platform_migrations").get().count, 3);
+  assert.equal(app.context.storage.prepare("SELECT COUNT(*) AS count FROM platform_migrations").get().count, 7);
   const user = app.context.storage.prepare("SELECT password_hash FROM platform_users WHERE username = 'админ'").get();
   assert.equal(user.password_hash.includes("админ"), false);
 });
@@ -97,6 +97,96 @@ test("default super admin exists with full permissions", async (t) => {
   assert.ok(session.user.permissions.includes("platform.settings.manage"));
   assert.ok(session.user.permissions.includes("administrators.manage"));
   assert.ok(session.user.permissions.includes("administrators.integration"));
+});
+
+test("employee profile is linked to exactly one platform user", async (t) => {
+  const { app, baseUrl } = await startTestApp(t);
+  const login = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "админ", password: "админ" }) });
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  const session = await login.json();
+  const user = app.context.storage.prepare("SELECT id FROM platform_users WHERE username = '1'").get();
+  const headers = { cookie, "content-type": "application/json", "x-csrf-token": session.csrfToken };
+  const payload = { userId: user.id, fullName: "Иванов Иван Иванович", birthDate: "1990-05-12", employmentStartDate: "2026-07-01", phone: "+7 900 000-00-00", email: "ivanov@example.com" };
+
+  const created = await fetch(`${baseUrl}/api/admin/employees`, { method: "POST", headers, body: JSON.stringify(payload) });
+  assert.equal(created.status, 200);
+  const id = (await created.json()).id;
+  const overview = await fetch(`${baseUrl}/api/admin`, { headers: { cookie } });
+  const employee = (await overview.json()).employees.find((item) => item.id === id);
+  assert.equal(employee.username, "1");
+  assert.equal(employee.fullName, payload.fullName);
+  assert.equal(employee.email, payload.email);
+
+  const administrators = await fetch(`${baseUrl}/api/modules/administrators/overview?month=2026-07`, { headers: { cookie } });
+  const linkedAdministrator = (await administrators.json()).staff.find((item) => item.platformUserId === user.id);
+  assert.equal(linkedAdministrator.displayName, payload.fullName);
+  assert.equal(linkedAdministrator.employeeLinked, true);
+
+  const duplicate = await fetch(`${baseUrl}/api/admin/employees`, { method: "POST", headers, body: JSON.stringify(payload) });
+  assert.equal(duplicate.status, 409);
+
+  const updated = await fetch(`${baseUrl}/api/admin/employees/${id}`, { method: "PUT", headers, body: JSON.stringify({ ...payload, phone: "+7 901 111-11-11" }) });
+  assert.equal(updated.status, 200);
+  assert.equal(app.context.storage.prepare("SELECT phone FROM platform_employee_profiles WHERE id = ?").get(id).phone, "+7 901 111-11-11");
+});
+
+test("administrator schedule autofill continues 2/2 rotation and respects holidays", async (t) => {
+  const { app, baseUrl } = await startTestApp(t);
+  const login = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "админ", password: "админ" }) });
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  const session = await login.json();
+  const headers = { cookie, "content-type": "application/json", "x-csrf-token": session.csrfToken };
+  const staff = app.context.storage.prepare("SELECT id FROM admin_staff_profiles ORDER BY id").all();
+  const colors = app.context.storage.prepare("SELECT schedule_color AS color FROM admin_staff_profiles ORDER BY id").all().map((item) => item.color);
+  assert.equal(new Set(colors).size, staff.length);
+
+  for (const date of ["2026-12-30", "2026-12-31"]) {
+    const response = await fetch(`${baseUrl}/api/modules/administrators/schedule/day`, { method: "PUT", headers,
+      body: JSON.stringify({ date, shifts: [{ staffId: staff[0].id, shiftType: "full", note: "" }] }) });
+    assert.equal(response.status, 200);
+  }
+  const holiday = await fetch(`${baseUrl}/api/modules/administrators/schedule/holiday`, { method: "PUT", headers,
+    body: JSON.stringify({ date: "2027-01-03", isHoliday: true, behavior: "pause", note: "Праздник" }) });
+  assert.equal(holiday.status, 200);
+  const filled = await fetch(`${baseUrl}/api/modules/administrators/schedule/autofill`, { method: "POST", headers,
+    body: JSON.stringify({ month: "2027-01", holidays: [{ date: "2027-01-03", behavior: "pause" }] }) });
+  assert.equal(filled.status, 200);
+
+  const rows = app.context.storage.prepare(`SELECT work_date AS workDate, staff_id AS staffId FROM admin_schedule_shifts
+    WHERE work_date BETWEEN '2027-01-01' AND '2027-01-05' AND shift_type = 'full' ORDER BY work_date`).all();
+  assert.deepEqual(rows.map((row) => [row.workDate, row.staffId]), [
+    ["2027-01-01", staff[1].id], ["2027-01-02", staff[1].id],
+    ["2027-01-04", staff[2].id], ["2027-01-05", staff[2].id]
+  ]);
+
+  const removed = await fetch(`${baseUrl}/api/modules/administrators/schedule/holiday`, { method: "PUT", headers,
+    body: JSON.stringify({ date: "2027-01-03", isHoliday: false, behavior: "pause" }) });
+  assert.equal(removed.status, 200);
+  const restored = app.context.storage.prepare(`SELECT work_date AS workDate, staff_id AS staffId FROM admin_schedule_shifts
+    WHERE work_date BETWEEN '2027-01-01' AND '2027-01-05' AND shift_type = 'full' ORDER BY work_date`).all();
+  assert.deepEqual(restored.map((row) => [row.workDate, row.staffId]), [
+    ["2027-01-01", staff[1].id], ["2027-01-02", staff[1].id],
+    ["2027-01-03", staff[2].id], ["2027-01-04", staff[2].id], ["2027-01-05", staff[0].id]
+  ]);
+
+  const february = await fetch(`${baseUrl}/api/modules/administrators/schedule/autofill`, { method: "POST", headers,
+    body: JSON.stringify({ month: "2027-02", holidays: [] }) });
+  assert.equal(february.status, 200);
+  const halfShifts = app.context.storage.prepare(`SELECT staff_id AS staffId, COUNT(*) AS count FROM admin_schedule_shifts
+    WHERE work_date BETWEEN '2027-02-01' AND '2027-02-28' AND shift_type = 'half' GROUP BY staff_id ORDER BY staff_id`).all();
+  assert.deepEqual(halfShifts.map((item) => item.count), [4, 4, 4]);
+  const halfShiftDates = app.context.storage.prepare(`SELECT work_date AS workDate FROM admin_schedule_shifts
+    WHERE work_date BETWEEN '2027-02-01' AND '2027-02-28' AND shift_type = 'half' ORDER BY work_date`).all();
+  assert.ok(halfShiftDates.every((item) => [1, 3, 6].includes(new Date(`${item.workDate}T00:00:00Z`).getUTCDay())));
+
+  const customSettings = await fetch(`${baseUrl}/api/modules/administrators/schedule/autofill-settings`, { method: "PUT", headers,
+    body: JSON.stringify({ fullShiftRunDays: 3, halfShiftWeekdays: [2, 4], staffOrder: staff.map((item) => item.id).reverse() }) });
+  assert.equal(customSettings.status, 200);
+  const settingsOverview = await fetch(`${baseUrl}/api/modules/administrators/overview?month=2027-02`, { headers: { cookie } });
+  const savedSettings = (await settingsOverview.json()).autofillSettings;
+  assert.equal(savedSettings.fullShiftRunDays, 3);
+  assert.deepEqual(savedSettings.halfShiftWeekdays, [2, 4]);
+  assert.deepEqual(savedSettings.staffOrder, staff.map((item) => item.id).reverse());
 });
 
 test("server permission check returns 403 for a restricted role", async (t) => {

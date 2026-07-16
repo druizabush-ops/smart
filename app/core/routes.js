@@ -33,6 +33,14 @@ export function registerCoreRoutes(router, context) {
     const id = platform.createUser(await readJson(req), session.user, requestId);
     return { id };
   }, { permission: "platform.users.manage" });
+  router.post("/api/admin/employees", async ({ req, session, requestId }) => {
+    const id = platform.saveEmployee(await readJson(req), session.user, requestId);
+    return { id };
+  }, { permission: "platform.users.manage" });
+  router.put("/api/admin/employees/:id", async ({ req, params, session, requestId }) => {
+    const id = platform.saveEmployee(await readJson(req), session.user, requestId, params.id);
+    return { id };
+  }, { permission: "platform.users.manage" });
   router.put("/api/admin/sidebar-order", async ({ req, session, requestId }) => {
     platform.saveSidebarOrder(await readJson(req), session.user, requestId);
     return { ok: true };

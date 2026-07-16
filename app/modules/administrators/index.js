@@ -63,13 +63,18 @@ function renderTab(tab) {
 function renderSchedule(body) {
   const days = monthDays(state.data.month);
   const shiftsByDate = groupBy(state.data.schedule, "workDate");
-  body.innerHTML = `<div class="admin-calendar">${days.map((day) => {
+  const holidaysByDate = new Map(state.data.holidays.map((holiday) => [holiday.workDate, holiday]));
+  body.innerHTML = `<div class="schedule-actions"><div><strong>Правило автозаполнения</strong><span>${escapeValue(autofillDescription(state.data.autofillSettings, state.data.staff))}</span></div><div class="schedule-action-buttons"><button class="secondary" id="autofillSettings" type="button" ${state.ctx.can("administrators.manage") ? "" : "disabled"}>Настройки автозаполнения</button><button id="autofillSchedule" type="button" ${state.ctx.can("administrators.manage") ? "" : "disabled"}>Заполнить автоматически</button></div></div><div class="admin-calendar">${days.map((day) => {
     const shifts = shiftsByDate.get(day.date) || [];
-    return `<button class="calendar-day ${day.outside ? "outside" : ""}" data-date="${day.date}" type="button">
-      <span>${day.label}</span><strong>${day.day}</strong><div>${shifts.map((shift) => `<em>${escapeValue(staffName(shift.staffId))} · ${shift.shiftType === "full" ? "П" : "К"}</em>`).join("") || "<small>Нет смен</small>"}</div>
+    const displayShifts = [...shifts].sort((a, b) => (a.shiftType === "full" ? 0 : 1) - (b.shiftType === "full" ? 0 : 1));
+    const holiday = holidaysByDate.get(day.date);
+    return `<button class="calendar-day ${day.outside ? "outside" : ""} ${holiday ? "holiday" : ""}" style="${holiday ? "" : calendarDayStyle(shifts)}" data-date="${day.date}" type="button">
+      <span>${day.label}</span><strong>${day.day}</strong><div>${holiday ? `<em class="holiday-label">ПРАЗДНИК</em>` : displayShifts.map((shift) => `<em class="shift-badge ${shift.shiftType}" style="${staffBadgeStyle(shift.staffId)}">${escapeValue(staffName(shift.staffId))} · ${shift.shiftType === "full" ? "П" : "К"}</em>`).join("") || "<small>Нет смен</small>"}</div>
     </button>`;
   }).join("")}</div>`;
   document.querySelectorAll("[data-date]").forEach((button) => button.addEventListener("click", () => openDayEditor(button.dataset.date)));
+  document.querySelector("#autofillSchedule")?.addEventListener("click", openAutofillDialog);
+  document.querySelector("#autofillSettings")?.addEventListener("click", openAutofillSettings);
 }
 
 function renderPayroll(body) {
@@ -95,8 +100,9 @@ function renderStaff(body) {
   body.innerHTML = `<section class="section"><header><h2>Пользователи с должностью Администратор</h2><span>логины 1, 2, 3 · пароль 1</span></header>
     <div class="staff-list">${state.data.staff.map((staff) => `<article><form data-staff-form="${staff.id}" class="staff-form">
       <div><strong>${escapeValue(staff.displayName)}</strong><small>Логин: ${escapeValue(staff.username)} · ${staff.isActive ? "активен" : "выключен"}</small></div>
-      <input name="displayName" value="${escapeValue(staff.displayName)}" required>
+      <label>ФИО${staff.employeeLinked ? '<small>Из карточки сотрудника</small>' : '<small>Сотрудник не привязан</small>'}<input name="displayName" value="${escapeValue(staff.displayName)}" ${staff.employeeLinked ? "readonly" : ""} required></label>
       <input name="renovatioUserId" value="${escapeValue(staff.renovatioUserId)}" placeholder="ID в Renovatio">
+      <label class="staff-color">Цвет<input name="scheduleColor" type="color" value="${escapeValue(staff.scheduleColor)}" title="Цвет администратора в графике"></label>
       <label class="check-row"><input name="isActive" type="checkbox" ${staff.isActive ? "checked" : ""}> В графике</label>
       <button type="submit" ${state.ctx.can("administrators.manage") ? "" : "disabled"}>Сохранить</button>
     </form></article>`).join("")}</div></section>`;
@@ -165,15 +171,38 @@ async function testMis() {
 
 function openDayEditor(date) {
   const existing = state.data.schedule.filter((shift) => shift.workDate === date);
+  const holiday = state.data.holidays.find((item) => item.workDate === date);
   const html = `<div class="modal-backdrop"><form id="dayForm" class="modal-panel"><header><h2>${formatDate(date)}</h2><button class="icon-button" type="button" data-close aria-label="Закрыть" title="Закрыть">×</button></header>
-    <div id="shiftRows">${shiftRows(existing)}</div><button type="button" id="addShift">Добавить смену</button><div class="form-actions"><button type="submit" ${state.ctx.can("administrators.manage") ? "" : "disabled"}>Сохранить день</button></div></form></div>`;
+    <label class="holiday-toggle"><input name="isHoliday" type="checkbox" ${holiday ? "checked" : ""}> Отметить день выходным или праздничным</label><label id="holidayNote" ${holiday ? "" : "hidden"}>Комментарий<input name="holidayNote" maxlength="300" value="${escapeValue(holiday?.note || "")}" placeholder="Например, государственный праздник"></label>
+    <div id="shiftEditor" ${holiday ? "hidden" : ""}><div id="shiftRows">${shiftRows(existing)}</div><button type="button" id="addShift">Добавить смену</button></div><div class="form-actions"><button type="submit" ${state.ctx.can("administrators.manage") ? "" : "disabled"}>Сохранить день</button></div></form></div>`;
   document.body.insertAdjacentHTML("beforeend", html);
   const modal = document.querySelector(".modal-backdrop");
   modal.querySelector("[data-close]").addEventListener("click", () => modal.remove());
   modal.querySelector("#addShift").addEventListener("click", () => modal.querySelector("#shiftRows").insertAdjacentHTML("beforeend", shiftRow()));
+  modal.querySelector("[name=isHoliday]").addEventListener("change", (event) => {
+    modal.querySelector("#shiftEditor").hidden = event.target.checked;
+    modal.querySelector("#holidayNote").hidden = !event.target.checked;
+  });
   modal.addEventListener("click", (event) => { if (event.target === modal) modal.remove(); });
   modal.querySelector("#dayForm").addEventListener("submit", async (event) => {
     event.preventDefault();
+    const isHoliday = event.currentTarget.elements.isHoliday.checked;
+    if (isHoliday) {
+      const refill = holiday ? holiday.behavior === "pause" : window.confirm("Перезаполнить график по правилу 2/2 со сдвигом последующих смен?\n\nОК — сдвинуть график.\nОтмена — просто убрать смены этого дня без сдвига.");
+      await state.ctx.api("/api/modules/administrators/schedule/holiday", { method: "PUT", body: JSON.stringify({ date, isHoliday: true, behavior: refill ? "pause" : "consume", note: event.currentTarget.elements.holidayNote.value }) });
+      modal.remove();
+      await refresh();
+      if (!holiday && refill) openAutofillDialog();
+      else state.ctx.notify("Выходной день сохранен, смены удалены");
+      return;
+    }
+    if (holiday) {
+      await state.ctx.api("/api/modules/administrators/schedule/holiday", { method: "PUT", body: JSON.stringify({ date, isHoliday: false, behavior: holiday.behavior }) });
+      modal.remove();
+      state.ctx.notify("Праздник удалён, график восстановлен по правилу 2/2");
+      await refresh();
+      return;
+    }
     const rows = [...modal.querySelectorAll(".shift-row")];
     const shifts = rows.map((row) => ({ staffId: row.querySelector("[name=staffId]").value, shiftType: row.querySelector("[name=shiftType]").value, note: row.querySelector("[name=note]").value }));
     await state.ctx.api("/api/modules/administrators/schedule/day", { method: "PUT", body: JSON.stringify({ date, shifts }) });
@@ -181,6 +210,90 @@ function openDayEditor(date) {
     state.ctx.notify("График дня сохранен");
     await refresh();
   });
+}
+
+function openAutofillDialog() {
+  const holidays = state.data.holidays;
+  if (!holidays.length) {
+    if (window.confirm(`Полностью перезаполнить график за ${state.month} по правилу 2/2?`)) runAutofill([]);
+    return;
+  }
+  const html = `<div class="modal-backdrop"><form id="autofillForm" class="modal-panel"><header><div><h2>Автозаполнение ${escapeValue(state.month)}</h2><p>Выберите поведение для каждого выходного дня.</p></div><button class="icon-button" type="button" data-close aria-label="Закрыть" title="Закрыть">×</button></header><div class="holiday-decisions">${holidays.map((holiday) => `<label><span><strong>${formatDate(holiday.workDate)}</strong><small>${escapeValue(holiday.note || "Выходной день")}</small></span><select name="${holiday.workDate}"><option value="pause" ${holiday.behavior === "pause" ? "selected" : ""}>Сдвинуть последующие смены</option><option value="consume" ${holiday.behavior === "consume" ? "selected" : ""}>Оставить последовательность</option></select></label>`).join("")}</div><div class="form-actions"><button type="submit">Заполнить график</button></div></form></div>`;
+  document.body.insertAdjacentHTML("beforeend", html);
+  const modal = document.querySelector(".modal-backdrop:last-of-type");
+  modal.querySelector("[data-close]").addEventListener("click", () => modal.remove());
+  modal.addEventListener("click", (event) => { if (event.target === modal) modal.remove(); });
+  modal.querySelector("#autofillForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(event.currentTarget));
+    modal.remove();
+    await runAutofill(holidays.map((holiday) => ({ date: holiday.workDate, behavior: values[holiday.workDate] })));
+  });
+}
+
+async function runAutofill(holidays) {
+  const result = await state.ctx.api("/api/modules/administrators/schedule/autofill", { method: "POST", body: JSON.stringify({ month: state.month, holidays }) });
+  state.ctx.notify(`График заполнен: ${result.shifts} смен`);
+  await refresh();
+}
+
+function openAutofillSettings() {
+  const settings = state.data.autofillSettings;
+  const orderedStaff = staffInConfiguredOrder(state.data.staff.filter((item) => item.isActive), settings.staffOrder);
+  const weekdays = [
+    { value: 1, label: "Понедельник" }, { value: 2, label: "Вторник" }, { value: 3, label: "Среда" },
+    { value: 4, label: "Четверг" }, { value: 5, label: "Пятница" }, { value: 6, label: "Суббота" },
+    { value: 0, label: "Воскресенье" }
+  ];
+  const html = `<div class="modal-backdrop"><form id="autofillSettingsForm" class="modal-panel"><header><div><h2>Настройки автозаполнения</h2><p>Изменения применяются при следующем заполнении или восстановлении графика.</p></div><button class="icon-button" type="button" data-close aria-label="Закрыть" title="Закрыть">×</button></header><label>Полных смен подряд у одного администратора<input name="fullShiftRunDays" type="number" min="1" max="7" value="${settings.fullShiftRunDays}" required></label><fieldset class="weekday-settings"><legend>Дни коротких смен</legend>${weekdays.map((day) => `<label><input name="halfShiftWeekdays" type="checkbox" value="${day.value}" ${settings.halfShiftWeekdays.includes(day.value) ? "checked" : ""}> ${day.label}</label>`).join("")}</fieldset><fieldset class="staff-order-settings"><legend>Последовательность администраторов</legend>${orderedStaff.map((staff, index) => `<label><input name="staffPosition" data-staff-id="${staff.id}" type="number" min="1" max="${orderedStaff.length}" value="${index + 1}" required><span>${escapeValue(staff.displayName)}</span></label>`).join("")}</fieldset><div class="autofill-preview"><strong>Что получится</strong><p id="autofillPreview"></p></div><div class="form-actions"><button type="submit">Сохранить настройки</button></div></form></div>`;
+  document.body.insertAdjacentHTML("beforeend", html);
+  const modal = document.querySelector(".modal-backdrop:last-of-type");
+  const form = modal.querySelector("#autofillSettingsForm");
+  const updatePreview = () => {
+    const selected = [...form.querySelectorAll('[name="halfShiftWeekdays"]:checked')].map((input) => Number(input.value));
+    const staffOrder = readStaffOrder(form);
+    modal.querySelector("#autofillPreview").textContent = autofillDescription({ fullShiftRunDays: Number(form.elements.fullShiftRunDays.value || 0), halfShiftWeekdays: selected, staffOrder }, state.data.staff);
+  };
+  form.addEventListener("input", updatePreview);
+  updatePreview();
+  modal.querySelector("[data-close]").addEventListener("click", () => modal.remove());
+  modal.addEventListener("click", (event) => { if (event.target === modal) modal.remove(); });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const halfShiftWeekdays = [...form.querySelectorAll('[name="halfShiftWeekdays"]:checked')].map((input) => Number(input.value));
+    const staffOrder = readStaffOrder(form);
+    await state.ctx.api("/api/modules/administrators/schedule/autofill-settings", { method: "PUT", body: JSON.stringify({ fullShiftRunDays: Number(form.elements.fullShiftRunDays.value), halfShiftWeekdays, staffOrder }) });
+    modal.remove();
+    state.ctx.notify("Настройки автозаполнения сохранены");
+    await refresh();
+  });
+}
+
+function autofillDescription(settings, staff = []) {
+  const names = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
+  const days = (settings.halfShiftWeekdays || []).map((day) => names[day]).join(", ") || "дни не выбраны";
+  const run = Number(settings.fullShiftRunDays || 0);
+  const order = staffInConfiguredOrder(staff.filter((item) => item.isActive), settings.staffOrder).map((item) => item.displayName).join(" → ") || "нет активных администраторов";
+  return `Очередь: ${order}. Каждый администратор получает ${run} ${plural(run, "полную смену", "полные смены", "полных смен")} подряд. Короткие смены: ${days}. Они распределяются равномерно и не ставятся сотруднику в день его полной смены. Праздники исключаются.`;
+}
+
+function readStaffOrder(form) {
+  return [...form.querySelectorAll('[name="staffPosition"]')]
+    .sort((a, b) => Number(a.value) - Number(b.value) || Number(a.dataset.staffId) - Number(b.dataset.staffId))
+    .map((input) => Number(input.dataset.staffId));
+}
+
+function staffInConfiguredOrder(staff, configuredOrder = []) {
+  const positions = new Map(configuredOrder.map((id, index) => [Number(id), index]));
+  return [...staff].sort((a, b) => (positions.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (positions.get(b.id) ?? Number.MAX_SAFE_INTEGER) || a.id - b.id);
+}
+
+function plural(value, one, few, many) {
+  const mod10 = value % 10;
+  const mod100 = value % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+  return many;
 }
 
 function shiftRows(shifts) {
@@ -248,6 +361,34 @@ function groupBy(items, key) {
 
 function staffName(id) {
   return state.data.staff.find((staff) => staff.id === Number(id))?.displayName || "Администратор";
+}
+
+function staffColor(id) {
+  return state.data.staff.find((staff) => staff.id === Number(id))?.scheduleColor || "#6b7280";
+}
+
+function calendarDayStyle(shifts) {
+  if (!shifts.length) return "";
+  const ordered = [...shifts].sort((a, b) => (a.shiftType === "full" ? 0 : 1) - (b.shiftType === "full" ? 0 : 1));
+  const totalWeight = ordered.reduce((sum, shift) => sum + (shift.shiftType === "full" ? 3 : 1), 0);
+  const onlyHalf = ordered.every((shift) => shift.shiftType === "half");
+  const paintedPercent = onlyHalf ? 25 : 100;
+  let position = 0;
+  const stops = [];
+  for (const shift of ordered) {
+    const weight = shift.shiftType === "full" ? 3 : 1;
+    const end = position + (weight / totalWeight) * paintedPercent;
+    const color = staffColor(shift.staffId);
+    stops.push(`${color}22 ${position}%`, `${color}22 ${end}%`);
+    position = end;
+  }
+  if (paintedPercent < 100) stops.push(`var(--surface) ${paintedPercent}%`, "var(--surface) 100%");
+  return `background:linear-gradient(135deg,${stops.join(",")});border-top:4px solid ${staffColor(ordered[0].staffId)}`;
+}
+
+function staffBadgeStyle(id) {
+  const color = staffColor(id);
+  return `border-color:${color};background:${color}22;color:${color}`;
 }
 
 function formatDate(date) {
