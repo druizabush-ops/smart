@@ -26,6 +26,7 @@ This file is the shared memory of the project. Codex must read it before pulling
 - Added a settings dialog with live plain-language preview of the resulting schedule rule; the saved description is also shown above the calendar.
 - Updated calendar proportions: a short-shift badge is visually shorter, and its color occupies one quarter of the day while a full shift receives the remaining three quarters.
 - Short-shift badges are now always rendered at the bottom of a day card, and the proportional 3/4-to-1/4 background split uses the original diagonal direction.
+- Aligned administrator display-name validation with the 200-character employee name limit so linked long names do not block color, status, or Renovatio updates.
 
 ### Why it changed
 
