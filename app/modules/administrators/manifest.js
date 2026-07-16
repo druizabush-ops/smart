@@ -1,7 +1,7 @@
 export const manifest = Object.freeze({
   id: "administrators",
-  version: "1.0.0",
-  schemaVersion: 1,
+  version: "1.3.0",
+  schemaVersion: 4,
   label: "Администраторы",
   description: "График работы, настройки KPI, расчет зарплаты администраторов и подключение к МИС Renovatio.",
   owner: "operations",
@@ -17,6 +17,6 @@ export const manifest = Object.freeze({
   ],
   requiredPermission: "administrators.view",
   dependencies: [],
-  publishes: ["administrators.schedule.updated.v1", "administrators.payroll.updated.v1"],
+  publishes: ["administrators.schedule.updated.v1", "administrators.schedule.autofilled.v1", "administrators.payroll.updated.v1"],
   subscribes: []
 });

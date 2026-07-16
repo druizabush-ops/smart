@@ -8,7 +8,8 @@ export class AdministratorsRepository {
   listStaff() {
     const userColumn = "platform" + "_user_id";
     return this.storage.prepare(`SELECT id, ${userColumn} AS platformUserId, display_name AS displayName,
-      position, renovatio_user_id AS renovatioUserId, is_active AS isActive, updated_at AS updatedAt, version
+      position, renovatio_user_id AS renovatioUserId, schedule_color AS scheduleColor,
+      is_active AS isActive, updated_at AS updatedAt, version
       FROM admin_staff_profiles ORDER BY is_active DESC, display_name`).all();
   }
 
@@ -18,8 +19,8 @@ export class AdministratorsRepository {
 
   updateStaff(input, actorId, tx = this.storage) {
     const result = tx.prepare(`UPDATE admin_staff_profiles SET display_name = ?, renovatio_user_id = ?,
-      is_active = ?, updated_at = ?, version = version + 1 WHERE id = ?`)
-      .run(input.displayName, input.renovatioUserId, input.isActive, sqlNow(), input.id);
+      schedule_color = ?, is_active = ?, updated_at = ?, version = version + 1 WHERE id = ?`)
+      .run(input.displayName, input.renovatioUserId, input.scheduleColor, input.isActive, sqlNow(), input.id);
     return Number(result.changes);
   }
 
@@ -28,6 +29,64 @@ export class AdministratorsRepository {
       note, updated_at AS updatedAt FROM admin_schedule_shifts
       WHERE work_date >= ? AND work_date < ? ORDER BY work_date, staff_id`)
       .all(`${month}-01`, nextMonth(month));
+  }
+
+  holidaysForMonth(month) {
+    return this.storage.prepare(`SELECT work_date AS workDate, behavior, note FROM admin_schedule_holidays
+      WHERE work_date >= ? AND work_date < ? ORDER BY work_date`).all(`${month}-01`, nextMonth(month));
+  }
+
+  recentScheduleBefore(date, limit = 2) {
+    return this.storage.prepare(`SELECT work_date AS workDate, staff_id AS staffId, shift_type AS shiftType
+      FROM admin_schedule_shifts WHERE work_date < ? AND shift_type = 'full' ORDER BY work_date DESC, id LIMIT ?`).all(date, limit);
+  }
+
+  scheduleBetween(startDate, endDate) {
+    return this.storage.prepare(`SELECT work_date AS workDate, staff_id AS staffId, shift_type AS shiftType
+      FROM admin_schedule_shifts WHERE work_date >= ? AND work_date < ? ORDER BY work_date, id`).all(startDate, endDate);
+  }
+
+  replaceMonthSchedule(month, shifts, actorId, tx = this.storage) {
+    tx.prepare("DELETE FROM admin_schedule_shifts WHERE work_date >= ? AND work_date < ?").run(`${month}-01`, nextMonth(month));
+    const now = sqlNow();
+    const insert = tx.prepare(`INSERT INTO admin_schedule_shifts
+      (work_date, staff_id, shift_type, note, created_at, created_by_user_id, updated_at, updated_by_user_id)
+      VALUES (?, ?, ?, '', ?, ?, ?, ?)`);
+    for (const shift of shifts) insert.run(shift.date, shift.staffId, shift.shiftType, now, actorId, now, actorId);
+  }
+
+  setHoliday(input, actorId, tx = this.storage) {
+    if (!input.isHoliday) {
+      tx.prepare("DELETE FROM admin_schedule_holidays WHERE work_date = ?").run(input.date);
+      return;
+    }
+    const now = sqlNow();
+    tx.prepare(`INSERT INTO admin_schedule_holidays
+      (work_date, behavior, note, created_at, created_by_user_id, updated_at, updated_by_user_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(work_date) DO UPDATE SET behavior = excluded.behavior, note = excluded.note,
+      updated_at = excluded.updated_at, updated_by_user_id = excluded.updated_by_user_id`)
+      .run(input.date, input.behavior, input.note, now, actorId, now, actorId);
+    tx.prepare("DELETE FROM admin_schedule_shifts WHERE work_date = ?").run(input.date);
+  }
+
+  updateHolidayBehaviors(holidays, actorId, tx = this.storage) {
+    const update = tx.prepare("UPDATE admin_schedule_holidays SET behavior = ?, updated_at = ?, updated_by_user_id = ? WHERE work_date = ?");
+    const now = sqlNow();
+    for (const holiday of holidays) update.run(holiday.behavior, now, actorId, holiday.date);
+  }
+
+  getAutofillSettings() {
+    const row = this.storage.prepare(`SELECT full_shift_run_days AS fullShiftRunDays,
+      half_shift_weekdays_json AS halfShiftWeekdaysJson, staff_order_json AS staffOrderJson, updated_at AS updatedAt
+      FROM admin_schedule_autofill_settings WHERE id = 1`).get();
+    return { fullShiftRunDays: Number(row?.fullShiftRunDays || 2), halfShiftWeekdays: safeWeekdays(row?.halfShiftWeekdaysJson), staffOrder: safeStaffOrder(row?.staffOrderJson) };
+  }
+
+  saveAutofillSettings(input, actorId, tx = this.storage) {
+    tx.prepare(`UPDATE admin_schedule_autofill_settings SET full_shift_run_days = ?, half_shift_weekdays_json = ?, staff_order_json = ?,
+      updated_at = ?, updated_by_user_id = ? WHERE id = 1`)
+      .run(input.fullShiftRunDays, JSON.stringify(input.halfShiftWeekdays), JSON.stringify(input.staffOrder), sqlNow(), actorId);
   }
 
   replaceDaySchedule(date, shifts, actorId, tx = this.storage) {
@@ -112,4 +171,20 @@ function nextMonth(month) {
   const [year, monthIndex] = month.split("-").map(Number);
   const date = new Date(Date.UTC(year, monthIndex, 1));
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-01`;
+}
+
+function safeWeekdays(value) {
+  try {
+    const parsed = JSON.parse(value || "[]");
+    if (Array.isArray(parsed) && parsed.length) return parsed.map(Number).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6);
+  } catch {}
+  return [1, 3, 6];
+}
+
+function safeStaffOrder(value) {
+  try {
+    const parsed = JSON.parse(value || "[]");
+    if (Array.isArray(parsed)) return [...new Set(parsed.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+  } catch {}
+  return [];
 }

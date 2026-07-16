@@ -13,6 +13,20 @@ export function registerRoutes(router, { service }) {
     return { ok: true };
   }, { permission: "administrators.manage" });
 
+  router.put("/api/modules/administrators/schedule/holiday", async ({ req, session, requestId }) => {
+    service.setHoliday(await readJson(req), { user: session.user, requestId });
+    return { ok: true };
+  }, { permission: "administrators.manage" });
+
+  router.post("/api/modules/administrators/schedule/autofill", async ({ req, session, requestId }) => {
+    return service.autofillSchedule(await readJson(req), { user: session.user, requestId });
+  }, { permission: "administrators.manage" });
+
+  router.put("/api/modules/administrators/schedule/autofill-settings", async ({ req, session, requestId }) => {
+    service.saveAutofillSettings(await readJson(req), { user: session.user, requestId });
+    return { ok: true };
+  }, { permission: "administrators.manage" });
+
   router.put("/api/modules/administrators/payroll/settings", async ({ req, session, requestId }) => {
     service.savePayrollSettings(await readJson(req), { user: session.user, requestId });
     return { ok: true };

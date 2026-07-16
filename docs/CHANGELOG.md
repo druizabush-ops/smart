@@ -2,6 +2,60 @@
 
 This file is the shared memory of the project. Codex must read it before pulling, merging, or starting work on another computer.
 
+## 2026-07-17 - Employee profiles and administrator schedule automation
+
+### What changed
+
+- Added the core concept of an employee profile linked one-to-one to a platform user account.
+- Added employee full name, birth date, employment start date, phone, and email fields.
+- Added the `Сотрудники` tab to platform settings with create and edit flows.
+- Added server validation, audit records, and an integration test for employee linkage.
+- Added employee linkage status to the users table and highlighted accounts without an employee profile.
+- Added a clear protected-password indicator; existing passwords remain non-recoverable because only secure hashes are stored.
+- Updated the administrators module to display the linked employee full name instead of the platform user/profile label, with a fallback for accounts that are not linked yet.
+- Added automatic administrator schedule generation using a continuous two-days-per-administrator rotation ordered by administrator number.
+- Added month-boundary continuity based on the last assignments from the previous month.
+- Added holiday/non-working day markers with per-day decisions to either pause and shift the rotation or consume the day without moving later assignments.
+- Added persistent individual schedule colors for administrators, automatic distinct defaults, a color picker, and full calendar-day coloring.
+- Changed holiday cells to a bright red treatment with a prominent `ПРАЗДНИК` label.
+- Removing a holiday now automatically regenerates the month schedule and restores the continuous 2/2 rotation while respecting all remaining holidays.
+- Automatic filling now adds short shifts specifically on Monday, Wednesday, and Saturday in addition to the full 2/2 rotation.
+- Short shifts are placed on separate non-holiday days, never overlap the same employee's full shift, and are balanced by each administrator's current short-shift count.
+- Partial weeks at month boundaries account for short shifts already stored in the neighboring month.
+- Added persistent autofill settings for the number of consecutive full shifts, short-shift weekdays, and administrator rotation order.
+- Added a settings dialog with live plain-language preview of the resulting schedule rule; the saved description is also shown above the calendar.
+- Updated calendar proportions: a short-shift badge is visually shorter, and its color occupies one quarter of the day while a full shift receives the remaining three quarters.
+- Short-shift badges are now always rendered at the bottom of a day card, and the proportional 3/4-to-1/4 background split uses the original diagonal direction.
+
+### Why it changed
+
+Authentication users and employee personnel records have different responsibilities, but administrators need to connect them in one settings workflow. The administrator schedule also needed repeatable month-to-month generation, holiday handling, short-shift rules, and a visually readable calendar.
+
+### Database impact
+
+Core migration 2 creates `platform_employee_profiles`. Each user account can be linked to no more than one employee profile.
+
+Administrator migrations 2-4 create holiday and autofill settings storage and add persistent staff colors.
+
+### Operational impact
+
+Restart the local server once after pulling so the new core migration is applied.
+
+### Validation
+
+Run:
+
+```powershell
+npm run check
+npm test
+```
+
+### Manual steps after pulling
+
+1. Restart the server to apply all migrations.
+2. Open `Настройки -> Сотрудники` and link existing user accounts to employee profiles.
+3. Open `Администраторы -> График -> Настройки автозаполнения` and verify the desired rotation order.
+
 ## 2026-07-16 - Administrator management and payroll module
 
 ### What changed

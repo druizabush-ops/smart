@@ -100,6 +100,29 @@ export const coreMigrations = [
         last_error TEXT
       );
     `
+  },
+  {
+    version: 2,
+    name: "employee_profiles",
+    sql: `
+      CREATE TABLE platform_employee_profiles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        organization_id INTEGER NOT NULL REFERENCES platform_organizations(id),
+        user_id INTEGER NOT NULL UNIQUE REFERENCES platform_users(id) ON DELETE CASCADE,
+        full_name TEXT NOT NULL,
+        birth_date TEXT,
+        employment_start_date TEXT NOT NULL,
+        phone TEXT NOT NULL DEFAULT '',
+        email TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        created_by_user_id INTEGER NOT NULL REFERENCES platform_users(id),
+        updated_at TEXT NOT NULL,
+        updated_by_user_id INTEGER NOT NULL REFERENCES platform_users(id),
+        version INTEGER NOT NULL DEFAULT 1
+      );
+      CREATE INDEX idx_platform_employee_profiles_name
+        ON platform_employee_profiles(organization_id, full_name);
+    `
   }
 ];
 

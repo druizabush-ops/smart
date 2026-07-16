@@ -77,6 +77,14 @@ export class PlatformService {
     return this.storage.prepare(`SELECT id, username, full_name AS fullName FROM platform_users WHERE id IN (${placeholders})`).all(...clean);
   }
 
+  employeeProfilesByUserIds(ids) {
+    const clean = [...new Set(ids.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+    if (!clean.length) return [];
+    const placeholders = clean.map(() => "?").join(",");
+    return this.storage.prepare(`SELECT id, user_id AS userId, full_name AS fullName
+      FROM platform_employee_profiles WHERE user_id IN (${placeholders})`).all(...clean);
+  }
+
   bootstrapAdmin({ username, fullName, password }) {
     if (this.storage.prepare("SELECT COUNT(*) AS count FROM platform_users").get().count > 0) throw conflict("Первый администратор уже создан.");
     const cleanUsername = String(username || "").trim();
@@ -110,6 +118,11 @@ export class PlatformService {
       })),
       users: this.storage.prepare(`SELECT u.id, u.username, u.full_name AS fullName, u.role_id AS roleId, u.unit_id AS unitId,
         u.is_blocked AS isBlocked, u.is_archived AS isArchived FROM platform_users u ORDER BY u.full_name`).all(),
+      employees: this.storage.prepare(`SELECT e.id, e.user_id AS userId, e.full_name AS fullName,
+        e.birth_date AS birthDate, e.employment_start_date AS employmentStartDate, e.phone, e.email,
+        e.updated_at AS updatedAt, e.version, u.username
+        FROM platform_employee_profiles e JOIN platform_users u ON u.id = e.user_id
+        WHERE e.organization_id = 1 ORDER BY e.full_name`).all(),
       permissions: this.allPermissions(),
       sidebarOrder: this.sidebarOrder(),
       migrations: this.storage.prepare("SELECT module_id AS moduleId, version, name, applied_at AS appliedAt FROM platform_migrations ORDER BY module_id, version").all(),
@@ -169,6 +182,71 @@ export class PlatformService {
       throw error;
     }
   }
+
+  saveEmployee(input, actor, requestId, employeeId = null) {
+    const payload = parseEmployee(input);
+    const user = this.storage.prepare(`SELECT id, organization_id AS organizationId FROM platform_users
+      WHERE id = ? AND is_archived = 0`).get(payload.userId);
+    if (!user) throw notFound("Пользователь не найден.");
+    if (Number(user.organizationId) !== Number(actor.organizationId ?? actor.organization_id)) throw notFound("Пользователь не найден.");
+    const now = sqlNow();
+    try {
+      if (employeeId === null) {
+        const result = this.storage.prepare(`INSERT INTO platform_employee_profiles
+          (organization_id, user_id, full_name, birth_date, employment_start_date, phone, email,
+           created_at, created_by_user_id, updated_at, updated_by_user_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(user.organizationId, payload.userId, payload.fullName, payload.birthDate, payload.employmentStartDate,
+            payload.phone, payload.email, now, actor.id, now, actor.id);
+        employeeId = Number(result.lastInsertRowid);
+        this.audit.record({ actorUserId: actor.id, action: "employee.created", moduleId: "platform", entityType: "employee", entityId: employeeId, requestId });
+        return employeeId;
+      }
+      const id = positiveId(employeeId, "Некорректный ID сотрудника.");
+      const result = this.storage.prepare(`UPDATE platform_employee_profiles SET user_id = ?, full_name = ?,
+        birth_date = ?, employment_start_date = ?, phone = ?, email = ?, updated_at = ?,
+        updated_by_user_id = ?, version = version + 1 WHERE id = ? AND organization_id = ?`)
+        .run(payload.userId, payload.fullName, payload.birthDate, payload.employmentStartDate, payload.phone,
+          payload.email, now, actor.id, id, user.organizationId);
+      if (!Number(result.changes)) throw notFound("Сотрудник не найден.");
+      this.audit.record({ actorUserId: actor.id, action: "employee.updated", moduleId: "platform", entityType: "employee", entityId: id, requestId });
+      return id;
+    } catch (error) {
+      if (String(error.message).includes("UNIQUE constraint failed: platform_employee_profiles.user_id")) {
+        throw conflict("К этому пользователю уже привязан сотрудник.");
+      }
+      throw error;
+    }
+  }
+}
+
+function parseEmployee(input) {
+  const userId = positiveId(input.userId, "Выберите пользователя.");
+  const fullName = String(input.fullName || "").trim().replace(/\s+/g, " ");
+  const birthDate = cleanDate(input.birthDate, "Дата рождения", false);
+  const employmentStartDate = cleanDate(input.employmentStartDate, "Дата начала работы", true);
+  const phone = String(input.phone || "").trim();
+  const email = String(input.email || "").trim().toLowerCase();
+  if (fullName.length < 3 || fullName.length > 200) throw validationError("ФИО должно содержать от 3 до 200 символов.");
+  if (birthDate && birthDate > new Date().toISOString().slice(0, 10)) throw validationError("Дата рождения не может быть в будущем.");
+  if (phone.length > 40) throw validationError("Телефон слишком длинный.");
+  if (email.length > 254 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw validationError("Укажите корректный email.");
+  return { userId, fullName, birthDate, employmentStartDate, phone, email };
+}
+
+function positiveId(value, message) {
+  const id = Number(value);
+  if (!Number.isInteger(id) || id <= 0) throw validationError(message);
+  return id;
+}
+
+function cleanDate(value, label, required) {
+  const clean = String(value || "").trim();
+  if (!clean && !required) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) throw validationError(`${label}: укажите корректную дату.`);
+  const date = new Date(`${clean}T00:00:00.000Z`);
+  if (Number.isNaN(date.valueOf()) || date.toISOString().slice(0, 10) !== clean) throw validationError(`${label}: укажите корректную дату.`);
+  return clean;
 }
 
 function weakPasswordHash(password) {

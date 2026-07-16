@@ -19,9 +19,11 @@ export function parseStaff(input) {
   const displayName = String(input.displayName || "").trim();
   const renovatioUserId = String(input.renovatioUserId || "").trim();
   const isActive = input.isActive === false || input.isActive === "false" || input.isActive === 0 ? 0 : 1;
+  const scheduleColor = String(input.scheduleColor || "").trim().toLowerCase();
   if (displayName.length < 2 || displayName.length > 160) throw validationError("Имя администратора должно содержать от 2 до 160 символов.");
   if (renovatioUserId.length > 120) throw validationError("ID пользователя Renovatio слишком длинный.");
-  return { displayName, renovatioUserId, isActive };
+  if (!/^#[0-9a-f]{6}$/.test(scheduleColor)) throw validationError("Выберите корректный цвет администратора.");
+  return { displayName, renovatioUserId, scheduleColor, isActive };
 }
 
 export function parseDaySchedule(input) {
@@ -42,6 +44,50 @@ export function parseDaySchedule(input) {
       return { staffId, shiftType, note };
     })
   };
+}
+
+export function parseHoliday(input) {
+  const date = parseDate(input.date);
+  const isHoliday = input.isHoliday === true || input.isHoliday === "true" || input.isHoliday === 1;
+  const behavior = String(input.behavior || "pause");
+  const note = String(input.note || "").trim();
+  if (!['pause', 'consume'].includes(behavior)) throw validationError("Выберите правило обработки выходного дня.");
+  if (note.length > 300) throw validationError("Комментарий к выходному слишком длинный.");
+  return { date, isHoliday, behavior, note };
+}
+
+export function parseAutofill(input) {
+  const month = parseMonth(input.month);
+  const decisions = Array.isArray(input.holidays) ? input.holidays : [];
+  const seen = new Set();
+  return {
+    month,
+    holidays: decisions.map((item) => {
+      const date = parseDate(item.date);
+      const behavior = String(item.behavior || "");
+      if (date.slice(0, 7) !== month) throw validationError("Выходной день не относится к выбранному месяцу.");
+      if (!['pause', 'consume'].includes(behavior)) throw validationError("Для каждого выходного выберите правило заполнения.");
+      if (seen.has(date)) throw validationError("Выходной день указан повторно.");
+      seen.add(date);
+      return { date, behavior };
+    })
+  };
+}
+
+export function parseAutofillSettings(input) {
+  const fullShiftRunDays = Number(input.fullShiftRunDays);
+  if (!Number.isInteger(fullShiftRunDays) || fullShiftRunDays < 1 || fullShiftRunDays > 7) {
+    throw validationError("Количество полных смен подряд должно быть от 1 до 7.");
+  }
+  const halfShiftWeekdays = [...new Set((Array.isArray(input.halfShiftWeekdays) ? input.halfShiftWeekdays : []).map(Number))].sort((a, b) => a - b);
+  if (!halfShiftWeekdays.length || halfShiftWeekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) {
+    throw validationError("Выберите хотя бы один день недели для коротких смен.");
+  }
+  const staffOrder = (Array.isArray(input.staffOrder) ? input.staffOrder : []).map(Number);
+  if (staffOrder.some((id) => !Number.isInteger(id) || id <= 0) || new Set(staffOrder).size !== staffOrder.length) {
+    throw validationError("Последовательность администраторов содержит некорректные значения.");
+  }
+  return { fullShiftRunDays, halfShiftWeekdays, staffOrder };
 }
 
 export function parsePayrollSettings(input) {
