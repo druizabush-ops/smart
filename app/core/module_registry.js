@@ -38,6 +38,11 @@ export class ModuleRegistry {
         permissions.add(permission.id);
       }
       assert((manifest.permissions || []).some((item) => item.id === manifest.requiredPermission), `${manifest.id}.requiredPermission`);
+      if (manifest.settings) {
+        assert(typeof manifest.settings.label === "string" && manifest.settings.label.trim(), `${manifest.id}.settings.label`);
+        assert(manifest.settings.path?.startsWith("/"), `${manifest.id}.settings.path`);
+        assert((manifest.permissions || []).some((item) => item.id === manifest.settings.permission), `${manifest.id}.settings.permission`);
+      }
       this.byId.set(manifest.id, module);
     }
     for (const module of this.modules) {

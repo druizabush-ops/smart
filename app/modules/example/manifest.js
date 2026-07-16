@@ -6,6 +6,7 @@ export const manifest = Object.freeze({
   description: "Технический CRUD-модуль для проверки контрактов платформы.",
   owner: "platform",
   nav: { path: "/example", icon: "box", group: "Система", order: 900, hidden: false },
+  settings: { label: "Настройки примера", path: "/example", permission: "example.edit", order: 900 },
   client: { entry: "/modules/example/index.js" },
   server: { apiPrefix: "/api/modules/example" },
   permissions: [

@@ -57,4 +57,13 @@ npm run backup
 5. Подключить дескриптор модуля одним импортом в `app/server.js`.
 6. Добавить contract, service и HTTP-тесты.
 
-Полные архитектурные решения находятся в [docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md), а последовательность развития медицинских модулей в [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md).
+## Нормативные документы
+
+- [Правила разработки платформы и модулей](docs/PROJECT_RULES.md)
+- [Правила хранения данных в SQLite](docs/SQLITE_DATA_RULES.md)
+- [Краткая инструкция для автора модуля](app/modules/README.md)
+- [Архитектурная карта](docs/ARCHITECTURE_MAP.md)
+- [План развития медицинских модулей](docs/DEVELOPMENT_PLAN.md)
+- [Отчет о выполненной работе](docs/WORK_REPORT.md)
+
+Перед созданием нового модуля разработчик обязан прочитать `PROJECT_RULES.md` и `SQLITE_DATA_RULES.md`.

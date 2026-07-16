@@ -105,6 +105,18 @@ th { color: var(--muted); font-size: 12px; text-transform: uppercase; }
 .system-list div { display: grid; grid-template-columns: 220px 1fr; gap: 20px; border-bottom: 1px solid var(--line); padding: 14px 0; }
 .system-list dt { color: var(--muted); }
 .system-list dd { margin: 0; }
+.role-list { display: grid; gap: 16px; }
+.role-list article { border-bottom: 1px solid var(--line); padding-bottom: 16px; }
+.role-list article:last-child { border-bottom: 0; }
+.role-list header { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.role-list code { display: inline; padding: 3px 6px; font-size: 12px; }
+.role-list article div { display: flex; flex-wrap: wrap; gap: 7px; }
+.role-list article div span { border: 1px solid var(--line); border-radius: 4px; background: var(--surface-soft); padding: 5px 8px; color: var(--text-soft); font-size: 12px; }
+.module-settings-list { display: grid; }
+.module-settings-list a { display: flex; align-items: center; justify-content: space-between; gap: 20px; border-bottom: 1px solid var(--line); padding: 16px 2px; }
+.module-settings-list a:last-child { border-bottom: 0; }
+.module-settings-list strong, .module-settings-list small { display: block; }
+.module-settings-list small { margin-top: 4px; color: var(--muted); }
 .order-form { display: flex; flex-wrap: wrap; align-items: end; gap: 14px; border-top: 1px solid var(--line); margin-top: 22px; padding-top: 22px; }
 .order-form h3 { flex-basis: 100%; margin-bottom: 0; }
 .order-form label { width: min(220px, 100%); }
