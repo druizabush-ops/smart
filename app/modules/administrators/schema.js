@@ -20,7 +20,7 @@ export function parseStaff(input) {
   const renovatioUserId = String(input.renovatioUserId || "").trim();
   const isActive = input.isActive === false || input.isActive === "false" || input.isActive === 0 ? 0 : 1;
   const scheduleColor = String(input.scheduleColor || "").trim().toLowerCase();
-  if (displayName.length < 2 || displayName.length > 160) throw validationError("Имя администратора должно содержать от 2 до 160 символов.");
+  if (displayName.length < 2 || displayName.length > 200) throw validationError("Имя администратора должно содержать от 2 до 200 символов.");
   if (renovatioUserId.length > 120) throw validationError("ID пользователя Renovatio слишком длинный.");
   if (!/^#[0-9a-f]{6}$/.test(scheduleColor)) throw validationError("Выберите корректный цвет администратора.");
   return { displayName, renovatioUserId, scheduleColor, isActive };

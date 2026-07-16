@@ -106,7 +106,8 @@ test("employee profile is linked to exactly one platform user", async (t) => {
   const session = await login.json();
   const user = app.context.storage.prepare("SELECT id FROM platform_users WHERE username = '1'").get();
   const headers = { cookie, "content-type": "application/json", "x-csrf-token": session.csrfToken };
-  const payload = { userId: user.id, fullName: "Иванов Иван Иванович", birthDate: "1990-05-12", employmentStartDate: "2026-07-01", phone: "+7 900 000-00-00", email: "ivanov@example.com" };
+  const longEmployeeName = "Очень длинное ФИО сотрудника ".padEnd(180, "А");
+  const payload = { userId: user.id, fullName: longEmployeeName, birthDate: "1990-05-12", employmentStartDate: "2026-07-01", phone: "+7 900 000-00-00", email: "ivanov@example.com" };
 
   const created = await fetch(`${baseUrl}/api/admin/employees`, { method: "POST", headers, body: JSON.stringify(payload) });
   assert.equal(created.status, 200);
@@ -121,6 +122,9 @@ test("employee profile is linked to exactly one platform user", async (t) => {
   const linkedAdministrator = (await administrators.json()).staff.find((item) => item.platformUserId === user.id);
   assert.equal(linkedAdministrator.displayName, payload.fullName);
   assert.equal(linkedAdministrator.employeeLinked, true);
+  const staffUpdate = await fetch(`${baseUrl}/api/modules/administrators/staff/${linkedAdministrator.id}`, { method: "PUT", headers,
+    body: JSON.stringify({ displayName: linkedAdministrator.displayName, renovatioUserId: "renovatio-1", scheduleColor: linkedAdministrator.scheduleColor, isActive: true }) });
+  assert.equal(staffUpdate.status, 200);
 
   const duplicate = await fetch(`${baseUrl}/api/admin/employees`, { method: "POST", headers, body: JSON.stringify(payload) });
   assert.equal(duplicate.status, 409);
