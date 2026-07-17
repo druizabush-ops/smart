@@ -2,6 +2,38 @@
 
 This file is the shared memory of the project. Codex must read it before pulling, merging, or starting work on another computer.
 
+## 2026-07-17 - Separate Renovatio integration module
+
+### What changed
+
+- Removed Renovatio settings and UI from the administrators module.
+- Added a standalone `renovatio` module with its own permissions, settings screen, API client, local user cache, audit records, and synchronization event.
+- Implemented `POST` requests to the documented Renovatio `getUsers` endpoint using `application/x-www-form-urlencoded` and the required `api_key` field.
+- Added manual employee-to-Renovatio-user linking through dropdowns in `Настройки -> Сотрудники`.
+- API keys remain server-side and are returned to the browser only as a masked status.
+
+### Why it changed
+
+MIS integration is a platform-level capability and should not belong to administrator payroll or scheduling. Employee links also need to be reusable by future medical and financial modules.
+
+### Database impact
+
+Renovatio migration 1 creates `renovatio_settings`, `renovatio_users`, and `renovatio_employee_links`. The legacy `admin_mis_settings` table is retained for migration compatibility but is no longer used by the application.
+
+### Operational impact
+
+Restart the server, open `Интеграция с МИС`, save the API key, and run user synchronization. A real API call requires a valid Renovatio key.
+
+### Validation
+
+Run `npm run check` and `npm test`.
+
+### Manual steps after pulling
+
+1. Restart the server to apply the Renovatio migration.
+2. Save connection settings and synchronize users.
+3. Open `Настройки -> Сотрудники` and select a Renovatio user for each employee.
+
 ## 2026-07-17 - Employee profiles and administrator schedule automation
 
 ### What changed

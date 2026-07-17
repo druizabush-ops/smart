@@ -1,6 +1,6 @@
 import { conflict, notFound, validationError } from "../../core/http/errors.js";
 import { sqlNow } from "../../core/storage/database.js";
-import { parseAutofill, parseAutofillSettings, parseDaySchedule, parseHoliday, parseMisSettings, parseMonth, parsePayrollInput, parsePayrollSettings, parseStaff } from "./schema.js";
+import { parseAutofill, parseAutofillSettings, parseDaySchedule, parseHoliday, parseMonth, parsePayrollInput, parsePayrollSettings, parseStaff } from "./schema.js";
 
 const ADMIN_SEED = [
   { username: "1", fullName: "Администратор 1" },
@@ -56,7 +56,6 @@ export class AdministratorsService {
     const schedule = this.repository.scheduleForMonth(cleanMonth);
     const holidays = this.repository.holidaysForMonth(cleanMonth);
     const inputs = this.repository.payrollInputs(cleanMonth);
-    const mis = this.publicMisSettings();
     const autofillSettings = this.repository.getAutofillSettings();
     return {
       month: cleanMonth,
@@ -66,8 +65,7 @@ export class AdministratorsService {
       settings,
       inputs,
       payroll: calculatePayroll({ staff, schedule, inputs, settings }),
-      autofillSettings,
-      mis
+      autofillSettings
     };
   }
 
@@ -161,36 +159,9 @@ export class AdministratorsService {
     this.audit.record({ actorUserId: context.user.id, action: "payroll_input.updated", moduleId: "administrators", entityType: "payroll_input", entityId: `${payload.month}:${payload.staffId}`, requestId: context.requestId });
   }
 
-  saveMisSettings(input, context) {
-    const current = this.repository.getMisSettings();
-    const merged = { ...current, ...input };
-    if (!input.apiKey || input.apiKey === "••••••••") merged.apiKey = current?.apiKey || "";
-    const payload = parseMisSettings(merged);
-    this.storage.transaction((tx) => this.repository.upsertMisSettings(payload, context.user.id, tx));
-    this.audit.record({ actorUserId: context.user.id, action: "mis_settings.updated", moduleId: "administrators", entityType: "mis_settings", entityId: "renovatio", requestId: context.requestId });
-  }
-
-  misConnectionInfo() {
-    const settings = this.repository.getMisSettings();
-    if (!settings?.apiKey) throw conflict("Сначала сохраните API-ключ Renovatio.");
-    return {
-      method: "POST",
-      contentType: "application/x-www-form-urlencoded",
-      url: buildRenovatioUrl(settings, settings.clinicsMethod),
-      requiredField: "api_key",
-      responseShape: "{ error: 0|1, data: ... }"
-    };
-  }
-
   settingsForMonth(month) {
     const existing = this.repository.getPayrollSettings(month);
     return existing || { month, ...DEFAULT_PAYROLL_SETTINGS };
-  }
-
-  publicMisSettings() {
-    const settings = this.repository.getMisSettings();
-    if (!settings) return null;
-    return { ...settings, apiKey: settings.apiKey ? "••••••••" : "", hasApiKey: Boolean(settings.apiKey) };
   }
 
   staffWithUsers() {
@@ -323,10 +294,6 @@ function bonusAllowed({ input, dialogPercent, visitPercent, labPercent }) {
 function roundPlan(value, digits) {
   const factor = 10 ** digits;
   return Math.round(value * factor) / factor;
-}
-
-function buildRenovatioUrl(settings, method) {
-  return [settings.baseUrl, settings.apiVersion, method].filter(Boolean).join("/");
 }
 
 function initialRotationState(staff, recent, runLength) {

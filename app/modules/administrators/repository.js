@@ -142,29 +142,6 @@ export class AdministratorsRepository {
         input.medicalAdviceViolation, input.dataError, input.manipulationViolation, input.note, sqlNow(), actorId);
   }
 
-  getMisSettings() {
-    return this.storage.prepare(`SELECT base_url AS baseUrl, api_version AS apiVersion, api_key AS apiKey,
-      clinics_method AS clinicsMethod, users_method AS usersMethod, appointments_method AS appointmentsMethod,
-      payments_method AS paymentsMethod, invoices_method AS invoicesMethod, services_method AS servicesMethod,
-      service_categories_method AS serviceCategoriesMethod, updated_at AS updatedAt
-      FROM admin_mis_settings WHERE id = 1`).get();
-  }
-
-  upsertMisSettings(input, actorId, tx = this.storage) {
-    tx.prepare(`INSERT INTO admin_mis_settings
-      (id, base_url, api_version, api_key, clinics_method, users_method, appointments_method,
-       payments_method, invoices_method, services_method, service_categories_method, updated_at, updated_by_user_id)
-      VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET base_url = excluded.base_url, api_version = excluded.api_version,
-      api_key = excluded.api_key, clinics_method = excluded.clinics_method, users_method = excluded.users_method,
-      appointments_method = excluded.appointments_method, payments_method = excluded.payments_method,
-      invoices_method = excluded.invoices_method, services_method = excluded.services_method,
-      service_categories_method = excluded.service_categories_method, updated_at = excluded.updated_at,
-      updated_by_user_id = excluded.updated_by_user_id`)
-      .run(input.baseUrl, input.apiVersion, input.apiKey, input.clinicsMethod, input.usersMethod,
-        input.appointmentsMethod, input.paymentsMethod, input.invoicesMethod, input.servicesMethod,
-        input.serviceCategoriesMethod, sqlNow(), actorId);
-  }
 }
 
 function nextMonth(month) {

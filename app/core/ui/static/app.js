@@ -119,6 +119,7 @@ function renderHome(content) {
 
 async function renderSettings(content) {
   const data = await api("/api/admin");
+  const renovatio = can("renovatio.view") ? await api("/api/modules/renovatio/overview").catch(() => null) : null;
   const moduleSettings = modules.filter((item) => item.settings && can(item.settings.permission)).sort((a, b) => (a.settings.order || 1000) - (b.settings.order || 1000));
   content.innerHTML = `<header class="page-header"><div><p class="eyebrow">Платформа</p><h1>Настройки</h1><p>Организация, пользователи и техническое состояние.</p></div>${can("platform.backup.manage") ? "<button id=\"backupButton\" type=\"button\">Создать backup</button>" : ""}</header>
     <div class="settings-tabs" role="tablist"><button class="active" data-tab="organization">Организация</button><button data-tab="users">Пользователи</button><button data-tab="employees">Сотрудники</button><button data-tab="roles">Роли</button>${moduleSettings.length ? '<button data-tab="modules">Модули</button>' : ""}<button data-tab="system">Система</button></div>
@@ -131,7 +132,13 @@ async function renderSettings(content) {
       body.innerHTML = `<div class="settings-note"><strong>Пароли защищены</strong><span>Система хранит только криптографические хеши. Текущие пароли нельзя посмотреть или восстановить.</span></div><div class="table-wrap"><table><thead><tr><th>Имя пользователя</th><th>Логин</th><th>Пароль</th><th>Роль</th><th>Сотрудник</th><th>Статус</th></tr></thead><tbody>${data.users.map((user) => { const employee = employeeByUser.get(Number(user.id)); return `<tr class="${employee ? "" : "user-unlinked"}"><td>${escapeHtml(user.fullName)}</td><td>${escapeHtml(user.username)}</td><td><span class="password-protected" title="Исходный пароль не хранится">••••••••</span></td><td>${escapeHtml(user.roleId)}</td><td>${employee ? escapeHtml(employee.fullName) : '<span class="unlinked-badge">Не привязан</span>'}</td><td>${user.isBlocked ? "Заблокирован" : "Активен"}</td></tr>`; }).join("")}</tbody></table></div>${can("platform.users.manage") ? userForm(data) : ""}`;
       bindUserForm();
     },
-    employees: () => { body.innerHTML = `<div class="table-wrap"><table><thead><tr><th>ФИО</th><th>Пользователь</th><th>Дата рождения</th><th>Работает с</th><th>Телефон</th><th>Email</th><th></th></tr></thead><tbody>${data.employees.map((employee) => `<tr><td>${escapeHtml(employee.fullName)}</td><td>${escapeHtml(employee.username)}</td><td>${formatDate(employee.birthDate)}</td><td>${formatDate(employee.employmentStartDate)}</td><td>${escapeHtml(employee.phone || "—")}</td><td>${escapeHtml(employee.email || "—")}</td><td>${can("platform.users.manage") ? `<button class="icon-button" type="button" data-edit-employee="${employee.id}" title="Редактировать" aria-label="Редактировать">✎</button>` : ""}</td></tr>`).join("") || '<tr><td colspan="7" class="muted">Сотрудников пока нет.</td></tr>'}</tbody></table></div>${can("platform.users.manage") ? employeeForm(data) : ""}`; bindEmployeeForm(data); },
+    employees: () => {
+      const linkByEmployee = new Map((renovatio?.links || []).map((link) => [Number(link.employeeProfileId), link.externalUserId]));
+      const linkedElsewhere = new Map((renovatio?.links || []).map((link) => [String(link.externalUserId), Number(link.employeeProfileId)]));
+      body.innerHTML = `${renovatio && !renovatio.users.length ? '<div class="settings-note"><strong>Renovatio не синхронизирована</strong><span>Откройте модуль «Интеграция с МИС», сохраните API-ключ и получите пользователей.</span></div>' : ""}<div class="table-wrap"><table><thead><tr><th>ФИО</th><th>Пользователь</th><th>Пользователь Renovatio</th><th>Дата рождения</th><th>Работает с</th><th>Телефон</th><th>Email</th><th></th></tr></thead><tbody>${data.employees.map((employee) => { const selected = linkByEmployee.get(Number(employee.id)) || ""; const options = (renovatio?.users || []).filter((user) => !user.isDeleted && (!linkedElsewhere.has(String(user.externalUserId)) || linkedElsewhere.get(String(user.externalUserId)) === Number(employee.id))); return `<tr><td>${escapeHtml(employee.fullName)}</td><td>${escapeHtml(employee.username)}</td><td><select class="renovatio-link-select" data-employee-renovatio="${employee.id}" ${can("renovatio.link") ? "" : "disabled"}><option value="">Не связан</option>${options.map((user) => `<option value="${escapeHtml(user.externalUserId)}" ${String(selected) === String(user.externalUserId) ? "selected" : ""}>${escapeHtml(user.name)} · ID ${escapeHtml(user.externalUserId)}</option>`).join("")}</select></td><td>${formatDate(employee.birthDate)}</td><td>${formatDate(employee.employmentStartDate)}</td><td>${escapeHtml(employee.phone || "—")}</td><td>${escapeHtml(employee.email || "—")}</td><td>${can("platform.users.manage") ? `<button class="icon-button" type="button" data-edit-employee="${employee.id}" title="Редактировать" aria-label="Редактировать">✎</button>` : ""}</td></tr>`; }).join("") || '<tr><td colspan="8" class="muted">Сотрудников пока нет.</td></tr>'}</tbody></table></div>${can("platform.users.manage") ? employeeForm(data) : ""}`;
+      bindEmployeeForm(data);
+      bindRenovatioLinks();
+    },
     roles: () => { body.innerHTML = `<div class="role-list">${data.roles.map((role) => `<article><header><strong>${escapeHtml(role.name)}</strong><code>${escapeHtml(role.id)}</code></header><div>${role.permissions.map((id) => `<span>${escapeHtml(data.permissions.find((item) => item.id === id)?.label || id)}</span>`).join("") || '<span class="muted">Нет разрешений</span>'}</div></article>`).join("")}</div>`; },
     modules: () => { body.innerHTML = `<div class="module-settings-list">${moduleSettings.map((item) => `<a href="${item.settings.path}" data-link><span><strong>${escapeHtml(item.settings.label)}</strong><small>${escapeHtml(item.label)} · ${escapeHtml(item.version)}</small></span><span aria-hidden="true">→</span></a>`).join("")}</div>`; bindLinks(); },
     system: () => { body.innerHTML = `<dl class="system-list"><div><dt>Версия платформы</dt><dd>0.1.0</dd></div><div><dt>Модули</dt><dd>${modules.map((item) => `${escapeHtml(item.label)} ${item.version}`).join(", ")}</dd></div><div><dt>Миграции</dt><dd>${data.migrations.length} применено</dd></div><div><dt>Последние события аудита</dt><dd>${data.audit.length}</dd></div></dl><form id="moduleOrderForm" class="order-form"><h3>Порядок модулей</h3>${modules.map((item, index) => `<label>${escapeHtml(item.label)}<input type="number" min="1" name="${item.id}" value="${Math.max(1, data.sidebarOrder.indexOf(item.id) + 1 || index + 1)}"></label>`).join("")}<button type="submit" ${can("platform.settings.manage") ? "" : "disabled"}>Сохранить порядок</button></form>`; bindSidebarOrder(); }
@@ -178,6 +185,15 @@ function bindEmployeeForm(data) {
     await renderSettings(document.querySelector("#content"));
     document.querySelector('[data-tab="employees"]')?.click();
   });
+}
+
+function bindRenovatioLinks() {
+  document.querySelectorAll("[data-employee-renovatio]").forEach((select) => select.addEventListener("change", async () => {
+    await api("/api/modules/renovatio/employee-link", { method: "PUT", body: JSON.stringify({ employeeProfileId: Number(select.dataset.employeeRenovatio), externalUserId: select.value }) });
+    notify(select.value ? "Пользователь Renovatio связан с сотрудником" : "Связь с Renovatio удалена");
+    await renderSettings(document.querySelector("#content"));
+    document.querySelector('[data-tab="employees"]')?.click();
+  }));
 }
 
 function fragment(html) {

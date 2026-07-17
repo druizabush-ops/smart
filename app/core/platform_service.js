@@ -85,6 +85,10 @@ export class PlatformService {
       FROM platform_employee_profiles WHERE user_id IN (${placeholders})`).all(...clean);
   }
 
+  employeeProfileExists(id) {
+    return Boolean(this.storage.prepare("SELECT id FROM platform_employee_profiles WHERE id = ?").get(Number(id)));
+  }
+
   bootstrapAdmin({ username, fullName, password }) {
     if (this.storage.prepare("SELECT COUNT(*) AS count FROM platform_users").get().count > 0) throw conflict("Первый администратор уже создан.");
     const cleanUsername = String(username || "").trim();
