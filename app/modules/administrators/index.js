@@ -75,23 +75,49 @@ function renderSchedule(body) {
   document.querySelector("#autofillSettings")?.addEventListener("click", openAutofillSettings);
 }
 
+function awardScaleInputs(name, scale = []) {
+  return `<div class="award-scale">${scale.map((row) => `<label data-award-scale="${name}"><span>От, %<input data-award-threshold type="number" min="0" max="300" step="1" value="${row.threshold}"></span><span>Премия, ₽<input data-award-value type="number" min="0" step="100" value="${row.award}"></span></label>`).join("")}</div>`;
+}
+
+function doctorCheckboxes(doctors = [], selectedIds = []) {
+  const selected = new Set(selectedIds.map(String));
+  if (!doctors.length) return '<small>Врачи появятся после синхронизации визитов за выбранный месяц.</small>';
+  return `<div class="doctor-check-list">${doctors.map((doctor) => `<label><input name="financeDoctorIds" type="checkbox" value="${escapeValue(doctor.id)}" ${selected.has(String(doctor.id)) ? "checked" : ""}><span>${escapeValue(doctor.label || doctor.id)} <small>${formatNumber(doctor.count)} визитов</small></span></label>`).join("")}</div>`;
+}
+
 function renderPayroll(body) {
   const { data, ctx } = state;
+  const factsByStaff = new Map((data.payrollFacts || []).map((item) => [Number(item.staffId), item]));
   body.innerHTML = `<div class="admin-grid">
-    <section class="section compact"><header><h2>Планы месяца</h2></header>
-      <form id="payrollSettingsForm" class="stack-form">
-        <label>Общий план оплаченных визитов<input name="clinicVisitPlan" type="number" min="1" step="1" value="${data.settings.clinicVisitPlan}"></label>
-        <label>Общий план выручки по анализам<input name="clinicLabRevenuePlan" type="number" min="1" step="100" value="${data.settings.clinicLabRevenuePlan}"></label>
-        <label>Полная смена, ₽<input name="fullShiftRate" type="number" min="1" step="1" value="${data.settings.fullShiftRate}"></label>
-        <label>Короткая смена, ₽<input name="halfShiftRate" type="number" min="1" step="1" value="${data.settings.halfShiftRate}"></label>
-        <button type="submit" ${ctx.can("administrators.payroll") ? "" : "disabled"}>Сохранить планы</button>
+    <section class="section compact payroll-settings-section"><header><h2>Настройка расчета</h2></header>
+      <form id="payrollSettingsForm" class="stack-form payroll-settings-form">
+        <fieldset><legend>Окладная часть</legend>
+          <label>Полная смена, ₽<input name="fullShiftRate" type="number" min="0" step="1" value="${data.settings.fullShiftRate}"></label>
+          <label>Половина смены, ₽<input name="halfShiftRate" type="number" min="0" step="1" value="${data.settings.halfShiftRate}"></label>
+        </fieldset>
+        <fieldset><legend>Переписка</legend>${awardScaleInputs("dialogAwards", data.settings.dialogAwards)}</fieldset>
+        <fieldset><legend>Визиты</legend>
+          <label>Общий план оплаченных визитов<input name="clinicVisitPlan" type="number" min="1" step="1" value="${data.settings.clinicVisitPlan}"></label>
+          ${awardScaleInputs("visitAwards", data.settings.visitAwards)}
+        </fieldset>
+        <fieldset><legend>Финансы</legend>
+          <label>Общий финансовый план, ₽<input name="clinicLabRevenuePlan" type="number" min="1" step="100" value="${data.settings.clinicLabRevenuePlan}"></label>
+          <label>Что учитывать<select name="financeScope"><option value="all" ${data.settings.financeScope === "all" ? "selected" : ""}>Вся клиника</option><option value="doctors" ${data.settings.financeScope === "doctors" ? "selected" : ""}>Только выбранные врачи</option></select></label>
+          <div class="doctor-picker">${doctorCheckboxes(data.payrollDoctors || [], data.settings.financeDoctorIds || [])}</div>
+          ${awardScaleInputs("financeAwards", data.settings.financeAwards)}
+        </fieldset>
+        <fieldset><legend>Премия</legend>
+          <label>За выполнение переписки, визитов и финансов, ₽<input name="bonusAward" type="number" min="0" step="100" value="${data.settings.bonusAward}"></label>
+        </fieldset>
+        <button type="submit" ${ctx.can("administrators.payroll") ? "" : "disabled"}>Сохранить настройки расчета</button>
       </form></section>
-    <section class="section"><header><h2>Расчет</h2><span>${data.payroll.rows.length}</span></header>
+    <section class="section"><header><h2>Расчет</h2><div class="payroll-header-actions"><span>${data.payroll.rows.length}</span><button id="syncPayrollMis" class="secondary" type="button" ${ctx.can("administrators.payroll") ? "" : "disabled"}>Обновить из МИС</button></div></header>
       <div class="table-wrap"><table class="admin-payroll-table"><thead><tr><th>Администратор</th><th>Смены</th><th>Переписка</th><th>Визиты</th><th>Анализы</th><th>Премия</th><th>Итого</th><th></th></tr></thead>
-      <tbody>${data.payroll.rows.map((row) => `<tr><td><strong>${escapeValue(row.displayName)}</strong><small>${formatNumber(row.conditionalShifts)} усл. смен</small></td><td>${money(row.shiftPay)}<small>${row.fullShifts} полн. / ${row.halfShifts} кор.</small></td><td>${money(row.dialogAward)}<small>${formatPercent(row.dialogPercent)}</small></td><td>${money(row.visitAward)}<small>${formatNumber(row.paidVisits)} / ${formatNumber(row.personalVisitPlan)}</small></td><td>${money(row.labAward)}<small>${money(row.labRevenue)} / ${money(row.personalLabPlan)}</small></td><td>${money(row.bonusAward)}</td><td><strong>${money(row.total)}</strong></td><td><button class="icon-button" data-kpi="${row.staffId}" title="Редактировать KPI" aria-label="Редактировать KPI" type="button">✎</button></td></tr>`).join("")}</tbody></table></div>
+      <tbody>${data.payroll.rows.map((row) => { const fact = factsByStaff.get(Number(row.staffId)); return `<tr><td><strong>${escapeValue(row.displayName)}</strong><small>${formatNumber(row.conditionalShifts)} усл. смен</small></td><td>${money(row.shiftPay)}<small>${row.fullShifts} полн. / ${row.halfShifts} кор.<br>${money(data.settings.fullShiftRate)} / ${money(data.settings.halfShiftRate)}</small></td><td>${money(row.dialogAward)}<small>${formatPercent(row.dialogPercent)}<br>${formatNumber(row.correctDialogs)} из ${formatNumber(row.checkedDialogs)} диалогов</small></td><td>${money(row.visitAward)}<small>${formatNumber(row.paidVisits)} / ${formatNumber(row.personalVisitPlan)} нужно${fact ? `<br>МИС: ${formatNumber(fact.totalVisits)} всего · ${formatNumber(fact.completedVisits)} заверш. · ${formatNumber(fact.paidVisits)} оплач.` : ""}</small></td><td>${money(row.labAward)}<small>${money(row.labRevenue)} / ${money(row.personalLabPlan)} нужно${fact ? `<br>МИС оплачено: ${moneyMinor(fact.paidMinor)}` : ""}</small></td><td>${money(row.bonusAward)}</td><td><strong>${money(row.total)}</strong><small>${row.kpiSource === "mis" ? "расчет от МИС" : "ручные KPI"}</small></td><td><button class="icon-button" data-kpi="${row.staffId}" title="Редактировать KPI" aria-label="Редактировать KPI" type="button">✎</button></td></tr>`; }).join("")}</tbody></table></div>
     </section></div>`;
   document.querySelector("#payrollSettingsForm").addEventListener("submit", savePayrollSettings);
   document.querySelectorAll("[data-kpi]").forEach((button) => button.addEventListener("click", () => openKpiEditor(Number(button.dataset.kpi))));
+  document.querySelector("#syncPayrollMis")?.addEventListener("click", syncPayrollMis);
 }
 
 function renderStaff(body) {
@@ -99,7 +125,8 @@ function renderStaff(body) {
     <div class="staff-list">${state.data.staff.map((staff) => `<article><form data-staff-form="${staff.id}" class="staff-form">
       <div><strong>${escapeValue(staff.displayName)}</strong><small>Логин: ${escapeValue(staff.username)} · ${staff.isActive ? "активен" : "выключен"}</small></div>
       <label>ФИО${staff.employeeLinked ? '<small>Из карточки сотрудника</small>' : '<small>Сотрудник не привязан</small>'}<input name="displayName" value="${escapeValue(staff.displayName)}" ${staff.employeeLinked ? "readonly" : ""} required></label>
-      <input name="renovatioUserId" value="${escapeValue(staff.renovatioUserId)}" placeholder="ID в Renovatio">
+      <label>ID МИС${staff.renovatioLinked ? `<small>${escapeValue(staff.renovatioName)}</small>` : '<small>Привяжите сотрудника в Настройки → Сотрудники</small>'}<input value="${escapeValue(staff.renovatioUserId)}" placeholder="Не связан" readonly></label>
+      <input name="renovatioUserId" value="${escapeValue(staff.renovatioUserId)}" type="hidden">
       <label class="staff-color">Цвет<input name="scheduleColor" type="color" value="${escapeValue(staff.scheduleColor)}" title="Цвет администратора в графике"></label>
       <label class="check-row"><input name="isActive" type="checkbox" ${staff.isActive ? "checked" : ""}> В графике</label>
       <button type="submit" ${state.ctx.can("administrators.manage") ? "" : "disabled"}>Сохранить</button>
@@ -109,9 +136,33 @@ function renderStaff(body) {
 
 async function savePayrollSettings(event) {
   event.preventDefault();
-  await state.ctx.api("/api/modules/administrators/payroll/settings", { method: "PUT", body: JSON.stringify({ month: state.month, ...Object.fromEntries(new FormData(event.currentTarget)) }) });
-  state.ctx.notify("Планы месяца сохранены");
+  await state.ctx.api("/api/modules/administrators/payroll/settings", { method: "PUT", body: JSON.stringify(readPayrollSettingsForm(event.currentTarget)) });
+  state.ctx.notify("Настройки расчета сохранены");
   await refresh();
+}
+
+function readPayrollSettingsForm(form) {
+  const data = Object.fromEntries(new FormData(form));
+  return {
+    month: state.month,
+    clinicVisitPlan: data.clinicVisitPlan,
+    clinicLabRevenuePlan: data.clinicLabRevenuePlan,
+    fullShiftRate: data.fullShiftRate,
+    halfShiftRate: data.halfShiftRate,
+    bonusAward: data.bonusAward,
+    dialogAwards: readAwardScale(form, "dialogAwards"),
+    visitAwards: readAwardScale(form, "visitAwards"),
+    financeAwards: readAwardScale(form, "financeAwards"),
+    financeScope: data.financeScope,
+    financeDoctorIds: [...form.querySelectorAll('[name="financeDoctorIds"]:checked')].map((input) => input.value)
+  };
+}
+
+function readAwardScale(form, name) {
+  return [...form.querySelectorAll(`[data-award-scale="${name}"]`)].map((row) => ({
+    threshold: row.querySelector('[data-award-threshold]').value,
+    award: row.querySelector('[data-award-value]').value
+  }));
 }
 
 async function saveStaff(event) {
@@ -121,6 +172,20 @@ async function saveStaff(event) {
   await state.ctx.api(`/api/modules/administrators/staff/${event.currentTarget.dataset.staffForm}`, { method: "PUT", body: JSON.stringify(data) });
   state.ctx.notify("Администратор обновлен");
   await refresh();
+}
+
+async function syncPayrollMis(event) {
+  event.currentTarget.disabled = true;
+  try {
+    const result = await state.ctx.api("/api/modules/administrators/payroll/sync-mis", { method: "POST", body: JSON.stringify({ month: state.month }) });
+    const visits = result.visitsSync?.count || 0;
+    const invoices = result.financesSync?.invoices || 0;
+    state.ctx.notify(`МИС обновлена: визитов ${visits}, счетов ${invoices}, администраторов ${result.updated.length}`);
+    await refresh();
+    renderTab("payroll");
+  } finally {
+    event.currentTarget.disabled = false;
+  }
 }
 
 function openDayEditor(date) {
@@ -351,6 +416,10 @@ function formatDate(date) {
 
 function money(value) {
   return `${Math.round(Number(value || 0)).toLocaleString("ru-RU")} ₽`;
+}
+
+function moneyMinor(value) {
+  return money(Number(value || 0) / 100);
 }
 
 function formatNumber(value) {

@@ -2,6 +2,285 @@
 
 This file is the shared memory of the project. Codex must read it before pulling, merging, or starting work on another computer.
 
+## 2026-07-17 - Configurable administrator payroll formula
+
+### What changed
+
+- Added editable payroll award settings for administrators:
+  - full shift and half shift rates;
+  - dialog award scale;
+  - visit plan and visit award scale;
+  - finance plan and finance award scale;
+  - bonus amount for meeting dialog, visit, and finance conditions together;
+  - finance scope: all clinic visits or only selected MIS doctors.
+- Added a new administrator migration with JSON payroll award scales, bonus amount, and finance doctor selection.
+- The payroll calculation now uses saved award scales instead of hard-coded thresholds.
+- The payroll settings form now shows the formulas used to fill the payroll table.
+- The payroll table now shows the calculated award next to the fact/plan values for dialogs, visits, and finance.
+- Visits exposes MIS doctors for payroll settings, and payroll finance facts can be filtered by selected doctor ids.
+
+### Why it changed
+
+The previous payroll formula was partly hidden in code. Operators need to see and edit the exact thresholds and award amounts used to calculate salary.
+
+### Current Default Formula
+
+- Dialogs: from 0% -> 0 RUB, from 70% -> 2,000 RUB, from 90% -> 5,000 RUB.
+- Visits: from 0% -> 0 RUB, from 70% -> 2,000 RUB, from 90% -> 3,000 RUB, from 105% -> 5,000 RUB.
+- Finance: from 0% -> 0 RUB, from 70% -> 2,000 RUB, from 90% -> 3,000 RUB, from 105% -> 5,000 RUB.
+
+### Database impact
+
+Administrator migration 5 adds payroll award scale JSON columns, bonus amount, and finance doctor selection columns to `admin_payroll_month_settings`.
+
+### Operational impact
+
+Restart the server after pulling. Open `Администраторы -> Расчет ЗП`; the left panel is now the editable calculation settings form. Sync visits first if the doctor checklist is empty.
+
+### Validation
+
+Ran `npm run check`, `npm test`, and syntax checks for the changed administrator and visits files. All passed.
+
+## 2026-07-17 - Finance sync duplicate invoice services and visible sync status
+
+### What changed
+
+- Finance invoice service rows now upsert on duplicate `service_key` instead of failing the whole finance sync.
+- The visits screen now shows a persistent synchronization status block under the summary: running, success with counts, or error with message.
+- Visit sync errors are shown both in the status block and in the toast notification.
+
+### Why it changed
+
+Previous-month visit sync could load appointments successfully and then fail during finance saving with `UNIQUE constraint failed: finances_invoice_services.service_key`. This left visits cached but no invoices for that period, and the UI did not clearly explain what happened.
+
+### Database impact
+
+No schema migration.
+
+### Operational impact
+
+Restart the server after pulling. Re-run `Визиты -> Синхронизировать визиты и финансы` for the affected month.
+
+### Validation
+
+Ran `npm run check`, `npm test`, and `node --check app/modules/visits/index.js`. All passed. Re-ran June 2026 sync locally and confirmed `986` visits, `693` invoices, `690` payments, `1085` invoice services, and `40` summaries were saved.
+
+## 2026-07-17 - Visits settings modal styling fix
+
+### What changed
+
+- Added modal backdrop and panel styles directly to the visits module stylesheet.
+
+### Why it changed
+
+The visits settings buttons created the modal markup, but the modal CSS existed only in the administrators module. Opening visits directly could make the settings forms appear unstyled or effectively invisible.
+
+### Database impact
+
+No schema migration.
+
+### Operational impact
+
+Restart the server and refresh the browser page. The `Настройка фильтров` and `Настройка карточки визита` buttons should now open centered popup forms.
+
+### Validation
+
+Ran `npm run check`, `npm test`, and `node --check app/modules/visits/index.js`. All passed.
+
+## 2026-07-17 - Visits become the unified visit and finance workspace
+
+### What changed
+
+- The `visits` module now owns the user-facing visit + finance workflow: syncing visits also syncs finance data for the same period.
+- Visit cards now show financial facts inside the visit: billed amount, paid amount, debt, invoice numbers, and invoice/payment details.
+- Added a payment-state filter in visits: paid, partial payment, debt, invoice without payment, and no invoice.
+- Added `Настройка фильтров` in the visits screen. Users can choose which filters are visible; the choice is saved in browser local storage.
+- Added `Настройка карточки визита`. Users can choose which fields appear in the collapsed card and which fields appear in the expanded card; the choice is saved in browser local storage.
+- The administrators module no longer depends directly on `finances`; payroll sync now calls `visits`, and `visits` internally syncs/reads finance facts.
+
+### Why it changed
+
+For operators, the visit is the main working object. Since every invoice belongs to a visit in the intended workflow, finance data should be shown inside the visit instead of forcing users to compare separate visit and finance screens.
+
+### Database impact
+
+No schema migration. Existing `visits` and `finances` caches are reused.
+
+### Operational impact
+
+Restart the server after pulling. Open `Визиты`, sync the needed month, and configure visible filters/card fields using the two settings buttons.
+
+### Validation
+
+Ran `npm run check`, `npm test`, and `node --check app/modules/visits/index.js`. All passed.
+
+## 2026-07-17 - MIS payroll facts now drive administrator salary calculation
+
+### What changed
+
+- Administrator payroll calculation now accepts MIS visit/payment facts and uses them for the visit KPI and paid amount KPI when facts are available for a linked administrator.
+- Manual KPI inputs remain the fallback when an administrator has no usable MIS facts.
+- Added a regression test proving that MIS facts affect visit awards, paid amount awards, bonus eligibility, and the final salary total.
+
+### Why it changed
+
+The payroll table already displayed MIS facts, but the salary formula could still use only the older manual KPI fields. This made synced MIS data visible without actually changing начисление зарплаты.
+
+### Database impact
+
+No schema migration.
+
+### Operational impact
+
+Restart the server after pulling. Open `Администраторы -> Расчет ЗП` and use `Обновить из МИС`; synced facts should now change the calculated awards and totals.
+
+### Validation
+
+Ran `npm run check` and `npm test`. Both passed. Added and passed `administrator payroll uses MIS facts when they are available`.
+
+## 2026-07-17 - Administrator payroll sync from MIS facts
+
+### What changed
+
+- Added a `Обновить из МИС` button to `Администраторы -> Расчет ЗП`.
+- Added public module contracts so administrators can request period synchronization and payroll facts without direct SQL access to visits or finances tables.
+- The payroll sync loads visits and finances for the selected month, maps administrator staff to Renovatio user ids, attributes visits by `original_author_id` with fallback to `author_id`, and writes calculated facts into payroll inputs.
+- The payroll input update fills `paidVisits` from paid appointment count and `labRevenue` from total paid amount for the administrator's attributed visits.
+- The payroll table now shows MIS facts next to KPI values: total visits, completed visits, paid visits, and paid amount.
+
+### Why it changed
+
+Administrator salary calculation should use MIS facts instead of manual visit/payment entry. The existing reliable attribution path is staff employee link -> Renovatio user id -> visit author id -> appointment id -> invoice/payment totals.
+
+### Database impact
+
+No schema migration. Existing payroll input rows are updated when the sync button is used.
+
+### Operational impact
+
+Restart the server after pulling. Before payroll sync, ensure employees are linked to Renovatio users in `Настройки -> Сотрудники`. Open `Администраторы -> Расчет ЗП`, choose the month, then click `Обновить из МИС`.
+
+### Validation
+
+Ran `npm run check` and `npm test`. Both passed. Verified on local cached July 2026 data that staff linked to Renovatio ids receive visit/payment fact rows.
+
+## 2026-07-17 - Visit payment status from finance cache
+
+### What changed
+
+- Added a public `finances.appointmentSummaries` contract that returns invoice and payment totals by Renovatio `appointment_id`.
+- The visits module now depends on finances and enriches each listed visit with billed amount, paid amount, debt, payment count, invoice numbers, and a deep link to the finance screen.
+- The visits table now shows a payment marker: visit amount, billed amount, paid amount, debt/paid status, and a link to matching finance records.
+- The application shell now preserves query parameters during in-app navigation, so module links such as `/finances?source=invoices&appointmentId=...` work.
+- The finance module initializes filters from URL query parameters.
+
+### Why it changed
+
+Operators need to see whether a visit has invoices and payments without manually comparing MIS screens. The reliable local chain is `visit.appointment_id -> finances_invoices.appointment_id -> finances_payments.invoice_number`.
+
+### Database impact
+
+No schema migration. This uses the existing visits and finances caches.
+
+### Operational impact
+
+Restart the server after pulling. To see payment markers, synchronize the relevant period in both `Визиты` and `Финансы`.
+
+### Validation
+
+Ran `npm run check` and `npm test`. Both passed. Verified locally that visit `40009053` links to invoice `5272`, billed 6,430 RUB, paid 6,430 RUB, debt 0.
+
+## 2026-07-17 - Finances module and v2 visit enrichment
+
+### What changed
+
+- Added a standalone `finances` module with navigation, permissions, API routes, SQLite migration, service/repository layers, client screen, and styles.
+- Added local caches for Renovatio payments, invoices, invoice services, payment summaries, and finance sync runs.
+- Finance synchronization loads `getPayments`, `getInvoices`, `getPaymentsSummary`, and `/v2/getInvoiceServices`.
+- Finance records store structured fields for filters plus complete raw Renovatio JSON.
+- Added finance filters for month, date range, source type, clinic, patient, invoice number, appointment id, author, invoice status, operation type, income type, free text, and row limit.
+- Added v2 enrichment to the visits module. Appointment sync now calls the current `getAppointments` for patient/doctor/clinic names and services, then calls `/v2/getAppointments` for additional technical fields.
+- Visits now store `date_completed`, `wait_user_id`, `cancellation_reason_id`, `schedule_category_id`, visit `number`, `is_queue`, `utm_*`, and full `raw_v2_json`.
+
+### Why it changed
+
+Payroll and analytics need reliable local financial facts, not repeated API calls. Renovatio's current and v2 appointment methods expose different parts of the visit, so keeping both gives the richest local record.
+
+### Database impact
+
+Finances migration 1 creates `finances_payments`, `finances_invoices`, `finances_invoice_services`, `finances_payment_summaries`, and `finances_sync_runs`.
+
+Visits migration 2 adds v2 enrichment columns and indexes to `visits_appointments`.
+
+### Operational impact
+
+Restart the server after pulling so both migrations apply. Open `Финансы`, choose a period, and click `Синхронизировать`. Open `Визиты` and resync a period to populate v2 enrichment fields for existing cached visits.
+
+### Validation
+
+Ran `npm run check` and `npm test`. Both passed. Test sync for July 1, 2026 saved 30 payments, 30 invoices, 59 invoice service rows, and 2 payment summaries.
+
+### API findings
+
+Current `getAppointments` returns patient/doctor/clinic display fields and appointment services. `/v2/getAppointments` returns extra operational fields such as completion date, wait user, cancellation reason, schedule category, visit number, queue flag, and UTM fields, but does not return the same rich display/service payload in the tested response. Finance invoice services are available through `/v2/getInvoiceServices`; the non-v2 path returned `Method not found`.
+
+## 2026-07-17 - Visits module and Renovatio appointment cache
+
+### What changed
+
+- Added a standalone `visits` module with its own navigation item, permissions, API routes, SQLite migration, repository, service, client screen, and styles.
+- Added persistent caching for Renovatio `getAppointments` data in `visits_appointments`.
+- The appointment cache stores structured filter fields plus the full raw Renovatio JSON response, including patient data, services, status fields, author ids, movement/cancellation fields, and appointment flags.
+- Added a dense visits screen with filters for month, date range, status, status id, clinic, doctor, author, original author, cancellation user, patient, phone, room, channel, source, visit type, first visit, outside visit, telemedicine, prof visit, amount range, invoice number, service text, free text, and row limit.
+- Added per-visit detail expansion that shows key structured fields and the complete raw Renovatio appointment payload.
+- Added a finance probe action for `getPayments` and `getInvoices` that returns redacted field/type samples without storing financial records yet.
+- Extended the Renovatio module with a protected public API request operation for selected read-only methods used by dependent modules.
+
+### Why it changed
+
+Appointments are a reusable operational data source and need their own module before administrator payroll can rely on MIS facts. Keeping visits in a dedicated cache prevents repeated calls to Renovatio and gives future payroll, analytics, and finance modules a stable local source.
+
+### Database impact
+
+Visits migration 1 creates `visits_appointments` and `visits_sync_runs`. Runtime databases apply this migration automatically on server restart. The cache is populated by manual synchronization from the `Визиты` screen.
+
+### Operational impact
+
+Restart the server after pulling. Open `Визиты`, choose a month or date range, and click `Синхронизировать`. A valid Renovatio API key must already be saved in `Интеграция с МИС`.
+
+### Validation
+
+Ran `npm run check` and `npm test`. Both passed. Also loaded July 2026 visits from Renovatio into the local runtime cache: 733 appointments were saved.
+
+### Finance findings
+
+For July 1, 2026, `getPayments` returned 30 payment rows with `invoice_number`, `value`, payment type, patient id, clinic id, and author id. `getInvoices` returned 28 invoice rows and includes a direct `appointment_id`, making it the best first bridge between visit and invoice/payment data. `getInvoiceServices` and `getAppointmentServices` also expose `appointment_id` for later detailed reconciliation.
+
+## 2026-07-17 - Renovatio links in administrator profiles
+
+### What changed
+
+- The administrators module now declares a dependency on the standalone `renovatio` module.
+- Added a public Renovatio service for reading employee-to-Renovatio links by employee profile id.
+- The `Администраторы -> Администраторы` card now displays `ID МИС` from the shared employee link instead of relying on a manually edited copy.
+- Probed the live Renovatio `getAppointments` method for July 2026 without storing patient data; the response included appointment ids, dates, statuses, clinic/doctor/patient fields, `author_id`, `original_author_id`, `sum_value`, and service arrays.
+
+### Why it changed
+
+MIS user mapping should be defined once in `Настройки -> Сотрудники` and then reused by payroll, scheduling, and future analytics. Appointment analytics needs to be based on Renovatio visit data rather than manual KPI entry.
+
+### Database impact
+
+No schema migration. Existing `renovatio_users` and `renovatio_employee_links` tables remain the source of truth for MIS users and employee mapping.
+
+### Operational impact
+
+Restart the server after pulling. Existing employee-to-Renovatio links will automatically appear in administrator profiles.
+
+### Validation
+
+Run `npm run check` and `npm test`.
+
 ## 2026-07-17 - Separate Renovatio integration module
 
 ### What changed

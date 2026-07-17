@@ -87,20 +87,24 @@ function renderNavigation() {
 function bindLinks() {
   document.querySelectorAll("[data-link]").forEach((link) => link.addEventListener("click", (event) => {
     event.preventDefault();
-    navigate(new URL(link.href, location.href).pathname);
+    const target = new URL(link.href, location.href);
+    navigate(`${target.pathname}${target.search}`);
   }));
 }
 
 async function navigate(path, replace = false) {
   if (cleanup) { await cleanup(); cleanup = null; }
-  if (replace) history.replaceState({}, "", path); else history.pushState({}, "", path);
+  const target = new URL(path, location.origin);
+  const routePath = target.pathname;
+  const historyPath = `${target.pathname}${target.search}`;
+  if (replace) history.replaceState({}, "", historyPath); else history.pushState({}, "", historyPath);
   document.querySelector(".shell")?.classList.remove("menu-open");
-  document.querySelectorAll("[data-path]").forEach((link) => link.classList.toggle("active", link.dataset.path === path));
+  document.querySelectorAll("[data-path]").forEach((link) => link.classList.toggle("active", link.dataset.path === routePath));
   const content = document.querySelector("#content");
   try {
-    if (path === "/") return renderHome(content);
-    if (path === "/settings" && can("platform.settings.view")) return renderSettings(content);
-    const module = modules.find((item) => item.nav.path === path);
+    if (routePath === "/") return renderHome(content);
+    if (routePath === "/settings" && can("platform.settings.view")) return renderSettings(content);
+    const module = modules.find((item) => item.nav.path === routePath);
     if (!module) return renderStatus(content, "404", "Раздел не найден", "Проверьте адрес или выберите раздел в меню.");
     const client = await import(module.client.entry);
     cleanup = await client.mount({ app: content, api, navigate, notify, session, can }) || null;

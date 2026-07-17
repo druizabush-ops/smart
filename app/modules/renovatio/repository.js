@@ -42,6 +42,15 @@ export class RenovatioRepository {
       ORDER BY l.employee_profile_id`).all();
   }
 
+  linksForEmployees(employeeProfileIds) {
+    const ids = [...new Set(employeeProfileIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+    if (!ids.length) return [];
+    const placeholders = ids.map(() => "?").join(",");
+    return this.storage.prepare(`SELECT l.employee_profile_id AS employeeProfileId, l.external_user_id AS externalUserId,
+      u.name AS renovatioName FROM renovatio_employee_links l JOIN renovatio_users u ON u.external_user_id = l.external_user_id
+      WHERE l.employee_profile_id IN (${placeholders}) ORDER BY l.employee_profile_id`).all(...ids);
+  }
+
   getUser(externalUserId) {
     return this.storage.prepare("SELECT external_user_id FROM renovatio_users WHERE external_user_id = ? AND is_deleted = 0").get(externalUserId);
   }
