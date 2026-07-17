@@ -8,6 +8,17 @@
 .admin-summary strong { margin-bottom: 5px; font-size: 22px; }
 .admin-summary span { color: var(--muted); font-size: 13px; }
 .admin-tabs { margin-bottom: 20px; }
+.payroll-header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.payroll-settings-form fieldset { display: grid; gap: 10px; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.payroll-settings-form legend { padding: 0 6px; color: var(--text); font-weight: 700; }
+.award-scale { display: grid; gap: 8px; }
+.award-scale label { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+.award-scale label span { display: grid; gap: 5px; }
+.doctor-picker small { color: var(--muted); }
+.doctor-check-list { display: grid; gap: 6px; max-height: 220px; overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--background); }
+.doctor-check-list label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; color: var(--text); font-size: 13px; }
+.doctor-check-list span { overflow-wrap: anywhere; }
+.doctor-check-list small { display: block; margin-top: 2px; color: var(--muted); }
 .admin-grid { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 22px; align-items: start; }
 .admin-calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; border: 1px solid var(--line); background: var(--line); }
 .schedule-actions { display: flex; align-items: center; justify-content: space-between; gap: 18px; border: 1px solid var(--line); border-bottom: 0; background: var(--surface); padding: 14px 16px; }

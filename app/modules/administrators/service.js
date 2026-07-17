@@ -12,16 +12,23 @@ const DEFAULT_PAYROLL_SETTINGS = Object.freeze({
   clinicVisitPlan: 900,
   clinicLabRevenuePlan: 830000,
   fullShiftRate: 1000,
-  halfShiftRate: 500
+  halfShiftRate: 500,
+  dialogAwards: [{ threshold: 0, award: 0 }, { threshold: 70, award: 2000 }, { threshold: 90, award: 5000 }],
+  visitAwards: [{ threshold: 0, award: 0 }, { threshold: 70, award: 2000 }, { threshold: 90, award: 3000 }, { threshold: 105, award: 5000 }],
+  financeAwards: [{ threshold: 0, award: 0 }, { threshold: 70, award: 2000 }, { threshold: 90, award: 3000 }, { threshold: 105, award: 5000 }],
+  bonusAward: 5000,
+  financeScope: "all",
+  financeDoctorIds: []
 });
 
 export class AdministratorsService {
-  constructor({ storage, repository, audit, events, platform }) {
+  constructor({ storage, repository, audit, events, platform, registry }) {
     this.storage = storage;
     this.repository = repository;
     this.audit = audit;
     this.events = events;
     this.platform = platform;
+    this.registry = registry;
   }
 
   ensureSeedData() {
@@ -56,6 +63,7 @@ export class AdministratorsService {
     const schedule = this.repository.scheduleForMonth(cleanMonth);
     const holidays = this.repository.holidaysForMonth(cleanMonth);
     const inputs = this.repository.payrollInputs(cleanMonth);
+    const payrollFacts = this.payrollFacts(cleanMonth, staff);
     const autofillSettings = this.repository.getAutofillSettings();
     return {
       month: cleanMonth,
@@ -64,7 +72,9 @@ export class AdministratorsService {
       holidays,
       settings,
       inputs,
-      payroll: calculatePayroll({ staff, schedule, inputs, settings }),
+      payroll: calculatePayroll({ staff, schedule, inputs, settings, facts: payrollFacts }),
+      payrollFacts,
+      payrollDoctors: this.payrollDoctors(cleanMonth),
       autofillSettings
     };
   }
@@ -159,9 +169,55 @@ export class AdministratorsService {
     this.audit.record({ actorUserId: context.user.id, action: "payroll_input.updated", moduleId: "administrators", entityType: "payroll_input", entityId: `${payload.month}:${payload.staffId}`, requestId: context.requestId });
   }
 
+  async syncPayrollFromMis(input, context) {
+    const month = parseMonth(input?.month || currentMonth());
+    const staff = this.staffWithUsers();
+    const settings = this.settingsForMonth(month);
+    const authorIds = staff.map((item) => item.renovatioUserId).filter(Boolean);
+    const doctorIds = settings.financeScope === "doctors" ? settings.financeDoctorIds : [];
+    const visitsSync = await this.registry.call("administrators", "visits", "syncForPeriod", { month },
+      { storage: this.storage, audit: this.audit, events: this.events, registry: this.registry, platform: this.platform, user: context.user, requestId: context.requestId });
+    const financesSync = visitsSync.financesSync || {};
+    const stats = this.registry.call("administrators", "visits", "payrollStatsByAuthors", { month, authorIds, doctorIds },
+      { storage: this.storage, audit: this.audit, events: this.events, registry: this.registry, platform: this.platform });
+    const statsByAuthor = new Map(stats.map((item) => [String(item.authorId), item]));
+    const existingByStaff = new Map(this.repository.payrollInputs(month).map((item) => [Number(item.staffId), item]));
+    const updated = [];
+    this.storage.transaction((tx) => {
+      for (const person of staff) {
+        if (!person.renovatioUserId) continue;
+        const stat = statsByAuthor.get(String(person.renovatioUserId)) || emptyMisStat(person.renovatioUserId);
+        const existing = existingByStaff.get(Number(person.id)) || emptyInput(person.id);
+        const payload = {
+          ...existing,
+          month,
+          staffId: person.id,
+          paidVisits: stat.paidVisits,
+          labRevenue: stat.paidMinor / 100,
+          note: buildMisNote(stat)
+        };
+        this.repository.upsertPayrollInput(payload, context.user.id, tx);
+        updated.push({ staffId: person.id, displayName: person.displayName, ...stat });
+      }
+      this.events.enqueue({ eventType: "administrators.payroll.updated.v1", producer: "administrators", actorUserId: context.user.id,
+        organizationId: context.user.organization_id, entityId: `${month}:mis`, payload: { updated: updated.length } }, tx);
+    });
+    this.audit.record({ actorUserId: context.user.id, action: "payroll.mis_synced", moduleId: "administrators",
+      entityType: "payroll_month", entityId: month, details: { updated: updated.length, visits: visitsSync.count, payments: financesSync.payments, invoices: financesSync.invoices }, requestId: context.requestId });
+    return { month, updated, visitsSync, financesSync };
+  }
+
   settingsForMonth(month) {
     const existing = this.repository.getPayrollSettings(month);
-    return existing || { month, ...DEFAULT_PAYROLL_SETTINGS };
+    if (!existing) return { month, ...DEFAULT_PAYROLL_SETTINGS };
+    return {
+      ...existing,
+      dialogAwards: safeAwards(existing.dialogAwardsJson, DEFAULT_PAYROLL_SETTINGS.dialogAwards),
+      visitAwards: safeAwards(existing.visitAwardsJson, DEFAULT_PAYROLL_SETTINGS.visitAwards),
+      financeAwards: safeAwards(existing.financeAwardsJson, DEFAULT_PAYROLL_SETTINGS.financeAwards),
+      financeScope: existing.financeScope || DEFAULT_PAYROLL_SETTINGS.financeScope,
+      financeDoctorIds: safeJsonArray(existing.financeDoctorIdsJson)
+    };
   }
 
   staffWithUsers() {
@@ -169,23 +225,54 @@ export class AdministratorsService {
     const userIds = staff.map((item) => item.platformUserId);
     const users = new Map(this.platform.usersByIds(userIds).map((user) => [user.id, user]));
     const employees = new Map(this.platform.employeeProfilesByUserIds(userIds).map((employee) => [employee.userId, employee]));
+    const employeeIds = [...employees.values()].map((employee) => employee.id);
+    const renovatioLinks = new Map(this.registry.call("administrators", "renovatio", "linksForEmployees", { employeeProfileIds: employeeIds }, { storage: this.storage })
+      .map((link) => [Number(link.employeeProfileId), link]));
     return staff.map((item) => {
       const employee = employees.get(item.platformUserId);
+      const renovatioLink = employee ? renovatioLinks.get(Number(employee.id)) : null;
       return {
         ...item,
         displayName: employee?.fullName || item.displayName,
+        renovatioUserId: renovatioLink?.externalUserId || item.renovatioUserId,
+        renovatioName: renovatioLink?.renovatioName || "",
+        renovatioLinked: Boolean(renovatioLink),
         employeeLinked: Boolean(employee),
         employeeId: employee?.id || null,
         username: users.get(item.platformUserId)?.username || ""
       };
     });
   }
+
+  payrollFacts(month, staff) {
+    const authorIds = staff.map((item) => item.renovatioUserId).filter(Boolean);
+    if (!authorIds.length) return [];
+    const settings = this.settingsForMonth(month);
+    const doctorIds = settings.financeScope === "doctors" ? settings.financeDoctorIds : [];
+    const stats = this.registry.call("administrators", "visits", "payrollStatsByAuthors", { month, authorIds, doctorIds },
+      { storage: this.storage, audit: this.audit, events: this.events, registry: this.registry, platform: this.platform });
+    const statsByAuthor = new Map(stats.map((item) => [String(item.authorId), item]));
+    return staff.map((person) => ({ staffId: person.id, authorId: person.renovatioUserId || "", ...(statsByAuthor.get(String(person.renovatioUserId)) || emptyMisStat(person.renovatioUserId || "")) }));
+  }
+
+  payrollDoctors(month) {
+    return this.registry.call("administrators", "visits", "payrollDoctors", { month },
+      { storage: this.storage, audit: this.audit, events: this.events, registry: this.registry, platform: this.platform });
+  }
 }
 
 const STAFF_COLORS = ["#2f80ed", "#9b51e0", "#f2994a", "#27ae60", "#eb5757", "#00a3a3", "#d14d91", "#6b7280"];
 
-export function calculatePayroll({ staff, schedule, inputs, settings }) {
+export function calculatePayroll({ staff, schedule, inputs, settings, facts = [] }) {
+  settings = {
+    ...DEFAULT_PAYROLL_SETTINGS,
+    ...settings,
+    dialogAwards: settings.dialogAwards || DEFAULT_PAYROLL_SETTINGS.dialogAwards,
+    visitAwards: settings.visitAwards || DEFAULT_PAYROLL_SETTINGS.visitAwards,
+    financeAwards: settings.financeAwards || DEFAULT_PAYROLL_SETTINGS.financeAwards
+  };
   const inputByStaff = new Map(inputs.map((input) => [Number(input.staffId), input]));
+  const factsByStaff = new Map(facts.map((fact) => [Number(fact.staffId), fact]));
   const totalsByStaff = new Map(staff.map((item) => [item.id, { fullShifts: 0, halfShifts: 0, conditionalShifts: 0 }]));
   for (const shift of schedule) {
     const totals = totalsByStaff.get(Number(shift.staffId));
@@ -200,16 +287,20 @@ export function calculatePayroll({ staff, schedule, inputs, settings }) {
   const rows = staff.map((person) => {
     const shifts = totalsByStaff.get(person.id) || { fullShifts: 0, halfShifts: 0, conditionalShifts: 0 };
     const input = inputByStaff.get(person.id) || emptyInput(person.id);
+    const fact = factsByStaff.get(Number(person.id));
+    const hasMisFact = usableMisFact(fact);
+    const paidVisits = hasMisFact ? Number(fact.paidVisits || 0) : input.paidVisits;
+    const labRevenue = hasMisFact ? Number(fact.paidMinor || 0) / 100 : input.labRevenue;
     const shiftPay = shifts.fullShifts * settings.fullShiftRate + shifts.halfShifts * settings.halfShiftRate;
     const dialogPercent = input.checkedDialogs ? (input.correctDialogs / input.checkedDialogs) * 100 : 0;
-    const dialogAward = input.criticalViolation ? 0 : awardByPercent(dialogPercent, 80, 90, 2000, 4000);
+    const dialogAward = input.criticalViolation ? 0 : awardByScale(dialogPercent, settings.dialogAwards);
     const personalVisitPlan = roundPlan(visitPlanPerShift * shifts.conditionalShifts, 2);
-    const visitPercent = percent(input.paidVisits, personalVisitPlan);
-    const visitAward = awardByPercent(visitPercent, 90, 100, 2000, 4000);
+    const visitPercent = percent(paidVisits, personalVisitPlan);
+    const visitAward = awardByScale(visitPercent, settings.visitAwards);
     const personalLabPlan = roundPlan(labPlanPerShift * shifts.conditionalShifts, 2);
-    const labPercent = percent(input.labRevenue, personalLabPlan);
-    const labAward = awardByPercent(labPercent, 80, 100, 1500, 3000);
-    const bonusAward = bonusAllowed({ input, dialogPercent, visitPercent, labPercent }) ? 5000 : 0;
+    const labPercent = percent(labRevenue, personalLabPlan);
+    const labAward = awardByScale(labPercent, settings.financeAwards);
+    const bonusAward = bonusAllowed({ input, dialogPercent, visitPercent, labPercent }) ? Number(settings.bonusAward || 0) : 0;
     const total = shiftPay + dialogAward + visitAward + labAward + bonusAward;
     return {
       staffId: person.id,
@@ -223,15 +314,16 @@ export function calculatePayroll({ staff, schedule, inputs, settings }) {
       dialogPercent,
       dialogAward,
       personalVisitPlan,
-      paidVisits: input.paidVisits,
+      paidVisits,
       visitPercent,
       visitAward,
       personalLabPlan,
-      labRevenue: input.labRevenue,
+      labRevenue,
       labPercent,
       labAward,
       bonusAward,
       total,
+      kpiSource: hasMisFact ? "mis" : "manual",
       flags: {
         criticalViolation: Boolean(input.criticalViolation),
         hasComplaints: Boolean(input.hasComplaints),
@@ -275,15 +367,36 @@ function emptyInput(staffId) {
   };
 }
 
+function usableMisFact(fact) {
+  if (!fact || !fact.authorId) return false;
+  return Number(fact.totalVisits || 0) > 0
+    || Number(fact.completedVisits || 0) > 0
+    || Number(fact.paidVisits || 0) > 0
+    || Number(fact.billedMinor || 0) > 0
+    || Number(fact.paidMinor || 0) > 0
+    || Number(fact.debtMinor || 0) > 0
+    || (Array.isArray(fact.invoiceNumbers) && fact.invoiceNumbers.length > 0);
+}
+
+function emptyMisStat(authorId) {
+  return { authorId: String(authorId || ""), totalVisits: 0, completedVisits: 0, refusedVisits: 0, paidVisits: 0, visitSumMinor: 0, billedMinor: 0, paidMinor: 0, debtMinor: 0, invoiceNumbers: [] };
+}
+
+function buildMisNote(stat) {
+  return `МИС: всего визитов ${stat.totalVisits}, завершено ${stat.completedVisits}, оплачено ${stat.paidVisits}, начислено ${Math.round(stat.billedMinor / 100)} руб., оплачено ${Math.round(stat.paidMinor / 100)} руб.`;
+}
+
 function percent(actual, plan) {
   if (!plan) return 0;
   return (Number(actual || 0) / plan) * 100;
 }
 
-function awardByPercent(value, middleThreshold, highThreshold, middleAward, highAward) {
-  if (value >= highThreshold) return highAward;
-  if (value >= middleThreshold) return middleAward;
-  return 0;
+function awardByScale(value, scale = []) {
+  let award = 0;
+  for (const row of scale) {
+    if (Number(value || 0) >= Number(row.threshold || 0)) award = Number(row.award || 0);
+  }
+  return award;
 }
 
 function bonusAllowed({ input, dialogPercent, visitPercent, labPercent }) {
@@ -376,4 +489,21 @@ function orderStaff(staff, configuredOrder) {
     const bPosition = positions.has(b.id) ? positions.get(b.id) : Number.MAX_SAFE_INTEGER;
     return aPosition - bPosition || a.id - b.id;
   });
+}
+
+function safeAwards(value, fallback) {
+  const rows = safeJsonArray(value);
+  if (!rows.length) return fallback;
+  return rows.map((row) => ({ threshold: Number(row.threshold || 0), award: Number(row.award || 0) }))
+    .filter((row) => Number.isFinite(row.threshold) && Number.isFinite(row.award))
+    .sort((a, b) => a.threshold - b.threshold);
+}
+
+function safeJsonArray(value) {
+  try {
+    const parsed = JSON.parse(value || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }

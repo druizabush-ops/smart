@@ -96,7 +96,24 @@ export function parsePayrollSettings(input) {
   const clinicLabRevenuePlan = positiveNumber(input.clinicLabRevenuePlan, "План по анализам");
   const fullShiftRate = positiveNumber(input.fullShiftRate, "Стоимость полной смены");
   const halfShiftRate = positiveNumber(input.halfShiftRate, "Стоимость короткой смены");
-  return { month, clinicVisitPlan, clinicLabRevenuePlan, fullShiftRate, halfShiftRate };
+  const bonusAward = nonNegativeNumber(input.bonusAward ?? 5000, "Премия за выполнение условий");
+  const financeScope = String(input.financeScope || "all");
+  if (!["all", "doctors"].includes(financeScope)) throw validationError("Выберите корректный источник финансового плана.");
+  const financeDoctorIds = uniqueCleanArray(input.financeDoctorIds, 120);
+  if (financeScope === "doctors" && !financeDoctorIds.length) throw validationError("Выберите хотя бы одного врача для финансового плана.");
+  return {
+    month,
+    clinicVisitPlan,
+    clinicLabRevenuePlan,
+    fullShiftRate,
+    halfShiftRate,
+    bonusAward,
+    dialogAwards: parseAwardScale(input.dialogAwards, defaultDialogAwards()),
+    visitAwards: parseAwardScale(input.visitAwards, defaultVisitAwards()),
+    financeAwards: parseAwardScale(input.financeAwards, defaultVisitAwards()),
+    financeScope,
+    financeDoctorIds: financeScope === "all" ? [] : financeDoctorIds
+  };
 }
 
 export function parsePayrollInput(input) {
@@ -136,6 +153,35 @@ function nonNegativeNumber(value, label) {
   const number = Number(value || 0);
   if (!Number.isFinite(number) || number < 0) throw validationError(`${label}: укажите число от 0.`);
   return number;
+}
+
+function parseAwardScale(value, fallback) {
+  const rows = Array.isArray(value) ? value : fallback;
+  const parsed = rows.map((row) => ({
+    threshold: nonNegativeNumber(row?.threshold, "Порог премии"),
+    award: nonNegativeNumber(row?.award, "Сумма премии")
+  })).sort((a, b) => a.threshold - b.threshold);
+  if (!parsed.length || parsed[0].threshold !== 0) throw validationError("Шкала премии должна начинаться с 0%.");
+  for (let index = 1; index < parsed.length; index += 1) {
+    if (parsed[index].threshold <= parsed[index - 1].threshold) throw validationError("Пороги премии должны расти.");
+  }
+  return parsed;
+}
+
+function uniqueCleanArray(value, maxLength) {
+  const values = Array.isArray(value) ? value : value ? [value] : [];
+  return [...new Set(values.map((item) => String(item || "").trim()).filter(Boolean).map((item) => {
+    if (item.length > maxLength) throw validationError("Слишком длинное значение в списке.");
+    return item;
+  }))];
+}
+
+function defaultDialogAwards() {
+  return [{ threshold: 0, award: 0 }, { threshold: 70, award: 2000 }, { threshold: 90, award: 5000 }];
+}
+
+function defaultVisitAwards() {
+  return [{ threshold: 0, award: 0 }, { threshold: 70, award: 2000 }, { threshold: 90, award: 3000 }, { threshold: 105, award: 5000 }];
 }
 
 function boundedInteger(value, label, min, max) {

@@ -17,6 +17,8 @@ import { registerCoreRoutes } from "./core/routes.js";
 import { exampleModule } from "./modules/example/module.js";
 import { administratorsModule } from "./modules/administrators/module.js";
 import { renovatioModule } from "./modules/renovatio/module.js";
+import { visitsModule } from "./modules/visits/module.js";
+import { financesModule } from "./modules/finances/module.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml" };
@@ -28,7 +30,7 @@ export function createApplication(overrides = {}) {
   runMigrations(storage, "platform", coreMigrations);
   seedPlatform(storage);
 
-  const registry = new ModuleRegistry([administratorsModule, renovatioModule, exampleModule]);
+  const registry = new ModuleRegistry([renovatioModule, visitsModule, financesModule, administratorsModule, exampleModule]);
   for (const module of registry.modules) runMigrations(storage, module.manifest.id, module.migrations || []);
 
   const permissions = new PermissionService(storage);

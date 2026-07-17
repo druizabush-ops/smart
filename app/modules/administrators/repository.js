@@ -101,18 +101,29 @@ export class AdministratorsRepository {
   getPayrollSettings(month) {
     return this.storage.prepare(`SELECT month, clinic_visit_plan AS clinicVisitPlan,
       clinic_lab_revenue_plan AS clinicLabRevenuePlan, full_shift_rate AS fullShiftRate,
-      half_shift_rate AS halfShiftRate, updated_at AS updatedAt FROM admin_payroll_month_settings WHERE month = ?`).get(month);
+      half_shift_rate AS halfShiftRate, dialog_awards_json AS dialogAwardsJson,
+      visit_awards_json AS visitAwardsJson, finance_awards_json AS financeAwardsJson,
+      bonus_award AS bonusAward, finance_scope AS financeScope, finance_doctor_ids_json AS financeDoctorIdsJson,
+      updated_at AS updatedAt FROM admin_payroll_month_settings WHERE month = ?`).get(month);
   }
 
   upsertPayrollSettings(input, actorId, tx = this.storage) {
     tx.prepare(`INSERT INTO admin_payroll_month_settings
-      (month, clinic_visit_plan, clinic_lab_revenue_plan, full_shift_rate, half_shift_rate, updated_at, updated_by_user_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      (month, clinic_visit_plan, clinic_lab_revenue_plan, full_shift_rate, half_shift_rate,
+       dialog_awards_json, visit_awards_json, finance_awards_json, bonus_award, finance_scope, finance_doctor_ids_json,
+       updated_at, updated_by_user_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(month) DO UPDATE SET clinic_visit_plan = excluded.clinic_visit_plan,
       clinic_lab_revenue_plan = excluded.clinic_lab_revenue_plan, full_shift_rate = excluded.full_shift_rate,
-      half_shift_rate = excluded.half_shift_rate, updated_at = excluded.updated_at,
+      half_shift_rate = excluded.half_shift_rate, dialog_awards_json = excluded.dialog_awards_json,
+      visit_awards_json = excluded.visit_awards_json, finance_awards_json = excluded.finance_awards_json,
+      bonus_award = excluded.bonus_award,
+      finance_scope = excluded.finance_scope, finance_doctor_ids_json = excluded.finance_doctor_ids_json,
+      updated_at = excluded.updated_at,
       updated_by_user_id = excluded.updated_by_user_id`)
-      .run(input.month, input.clinicVisitPlan, input.clinicLabRevenuePlan, input.fullShiftRate, input.halfShiftRate, sqlNow(), actorId);
+      .run(input.month, input.clinicVisitPlan, input.clinicLabRevenuePlan, input.fullShiftRate, input.halfShiftRate,
+        JSON.stringify(input.dialogAwards), JSON.stringify(input.visitAwards), JSON.stringify(input.financeAwards),
+        input.bonusAward, input.financeScope, JSON.stringify(input.financeDoctorIds), sqlNow(), actorId);
   }
 
   payrollInputs(month) {

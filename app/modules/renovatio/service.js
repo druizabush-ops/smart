@@ -28,26 +28,40 @@ export class RenovatioService {
       entityType: "integration_settings", entityId: "renovatio", requestId: context.requestId });
   }
 
-  async syncUsers(context) {
+  async request(method, params = {}, options = {}) {
     const settings = this.repository.getSettings();
     if (!settings.apiKey) throw conflict("Сначала сохраните API-ключ Renovatio.");
-    const url = [settings.baseUrl, settings.apiVersion, settings.usersMethod].filter(Boolean).join("/");
-    const body = new URLSearchParams({ api_key: settings.apiKey, show_all: "1" });
+    const cleanMethod = String(method || "").trim();
+    if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(cleanMethod)) throw conflict("Некорректный метод Renovatio.");
+    const apiVersion = String(options.apiVersion ?? settings.apiVersion ?? "").trim().replace(/^\/+|\/+$/g, "");
+    const url = [settings.baseUrl, apiVersion, cleanMethod].filter(Boolean).join("/");
+    const body = new URLSearchParams({ api_key: settings.apiKey });
+    for (const [key, value] of Object.entries(params || {})) {
+      if (value === undefined || value === null || value === "") continue;
+      body.set(key, String(value));
+    }
     let response;
     try {
       response = await fetch(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body,
-        signal: AbortSignal.timeout(20000) });
+        signal: AbortSignal.timeout(45000) });
     } catch (error) {
       throw conflict(`Не удалось подключиться к Renovatio: ${error.name === "TimeoutError" ? "превышено время ожидания" : "ошибка сети"}.`);
     }
     if (!response.ok) throw conflict(`Renovatio вернула HTTP ${response.status}.`);
     let payload;
     try { payload = await response.json(); } catch { throw conflict("Renovatio вернула ответ не в формате JSON."); }
-    if (Number(payload?.error) !== 0 || !Array.isArray(payload?.data)) {
+    if (Number(payload?.error) !== 0) {
       const description = payload?.data?.desc || payload?.desc || "неизвестная ошибка API";
       throw conflict(`Renovatio: ${String(description).slice(0, 300)}.`);
     }
-    const users = payload.data.map(normalizeUser).filter((user) => user.externalUserId && user.name);
+    return payload?.data;
+  }
+
+  async syncUsers(context) {
+    const settings = this.repository.getSettings();
+    const data = await this.request(settings.usersMethod, { show_all: "1" });
+    if (!Array.isArray(data)) throw conflict("Renovatio вернула список пользователей не в ожидаемом формате.");
+    const users = data.map(normalizeUser).filter((user) => user.externalUserId && user.name);
     this.storage.transaction((tx) => {
       this.repository.replaceUsers(users, tx);
       this.events.enqueue({ eventType: "renovatio.users.synced.v1", producer: "renovatio", actorUserId: context.user.id,

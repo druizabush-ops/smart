@@ -23,7 +23,7 @@ test("empty storage migrates and health endpoint responds", async (t) => {
   const response = await fetch(`${baseUrl}/api/health`);
   assert.equal(response.status, 200);
   assert.equal((await response.json()).status, "ok");
-  assert.equal(app.context.storage.prepare("SELECT COUNT(*) AS count FROM platform_migrations").get().count, 8);
+  assert.equal(app.context.storage.prepare("SELECT COUNT(*) AS count FROM platform_migrations").get().count, 12);
   const user = app.context.storage.prepare("SELECT password_hash FROM platform_users WHERE username = 'админ'").get();
   assert.equal(user.password_hash.includes("админ"), false);
 });
@@ -60,11 +60,11 @@ test("administrators seed users can login and payroll follows the salary rules",
   assert.equal(overview.status, 200);
   const payroll = (await overview.json()).payroll.rows.find((row) => row.staffId === staff.id);
   assert.equal(payroll.shiftPay, 12000);
-  assert.equal(payroll.dialogAward, 4000);
-  assert.equal(payroll.visitAward, 4000);
-  assert.equal(payroll.labAward, 3000);
+  assert.equal(payroll.dialogAward, 5000);
+  assert.equal(payroll.visitAward, 3000);
+  assert.equal(payroll.labAward, 5000);
   assert.equal(payroll.bonusAward, 5000);
-  assert.equal(payroll.total, 28000);
+  assert.equal(payroll.total, 30000);
 });
 
 test("login, CSRF, permissions and example CRUD work end to end", async (t) => {
@@ -98,6 +98,8 @@ test("default super admin exists with full permissions", async (t) => {
   assert.ok(session.user.permissions.includes("administrators.manage"));
   assert.ok(session.user.permissions.includes("renovatio.manage"));
   assert.ok(session.user.permissions.includes("renovatio.link"));
+  assert.ok(session.user.permissions.includes("visits.sync"));
+  assert.ok(session.user.permissions.includes("finances.sync"));
 });
 
 test("employee profile is linked to exactly one platform user", async (t) => {

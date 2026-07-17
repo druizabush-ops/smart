@@ -37,4 +37,8 @@ export function registerRoutes(router, { service }) {
     return { ok: true };
   }, { permission: "administrators.payroll" });
 
+  router.post("/api/modules/administrators/payroll/sync-mis", async ({ req, session, requestId }) => {
+    return service.syncPayrollFromMis(await readJson(req), { user: session.user, requestId });
+  }, { permission: "administrators.payroll" });
+
 }
