@@ -40,14 +40,8 @@
 .staff-color input { width: 54px; min-height: 40px; padding: 3px; cursor: pointer; }
 .check-row { display: flex; align-items: center; gap: 8px; color: var(--text-soft); font-weight: 600; }
 .check-row input { width: auto; }
-.method-grid, .kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .flag-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 8px 0 14px; }
-.mis-map { display: grid; gap: 14px; }
-.mis-map div { border-bottom: 1px solid var(--line); padding-bottom: 14px; }
-.mis-map div:last-child { border-bottom: 0; }
-.mis-map strong, .mis-map span { display: block; }
-.mis-map span { margin-top: 4px; color: var(--muted); }
-#misResult { min-height: 96px; overflow: auto; border: 1px solid var(--line); background: #f8fbfb; padding: 12px; color: var(--text-soft); }
 .modal-backdrop { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: rgba(12, 32, 30, 0.34); padding: 20px; }
 .modal-panel { width: min(720px, 100%); max-height: calc(100vh - 40px); overflow: auto; border-top: 3px solid var(--primary); background: var(--surface); padding: 22px; box-shadow: var(--shadow); }
 .modal-panel header { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
@@ -90,5 +84,5 @@
   .schedule-action-buttons { flex-direction: column; }
   .calendar-day { min-height: 92px; }
   .calendar-day .shift-badge.half { width: 48%; }
-  .method-grid, .kpi-grid, .flag-grid, .shift-row, .holiday-decisions label, .weekday-settings { grid-template-columns: 1fr; }
+  .kpi-grid, .flag-grid, .shift-row, .holiday-decisions label, .weekday-settings { grid-template-columns: 1fr; }
 }

@@ -1,0 +1,4 @@
+.renovatio-layout { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 22px; align-items: start; }
+.renovatio-layout td strong, .renovatio-layout td small { display: block; }
+.renovatio-layout td small { margin-top: 4px; color: var(--muted); }
+@media (max-width: 950px) { .renovatio-layout { grid-template-columns: 1fr; } }

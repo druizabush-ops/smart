@@ -25,7 +25,7 @@ async function refresh() {
 
 function render() {
   const { ctx, data } = state;
-  ctx.app.innerHTML = `<header class="page-header admin-header"><div><p class="eyebrow">Операционный контур</p><h1>Администраторы</h1><p>График работы, показатели KPI, расчет зарплаты и подключение к МИС Renovatio.</p></div>
+  ctx.app.innerHTML = `<header class="page-header admin-header"><div><p class="eyebrow">Операционный контур</p><h1>Администраторы</h1><p>График работы, показатели KPI и расчет зарплаты.</p></div>
     <div class="admin-month"><button class="icon-button" data-month="-1" type="button" title="Предыдущий месяц" aria-label="Предыдущий месяц">‹</button><input id="adminMonth" type="month" value="${escapeValue(data.month)}"><button class="icon-button" data-month="1" type="button" title="Следующий месяц" aria-label="Следующий месяц">›</button></div></header>
     <section class="admin-summary">
       <div><strong>${money(data.payroll.totals.payroll)}</strong><span>Фонд зарплаты</span></div>
@@ -37,7 +37,6 @@ function render() {
       <button class="active" data-tab="schedule">График</button>
       <button data-tab="payroll">Расчет ЗП</button>
       <button data-tab="staff">Администраторы</button>
-      <button data-tab="mis">Интеграция МИС</button>
     </div>
     <section id="adminBody"></section>`;
   document.querySelector("#adminMonth").addEventListener("change", async (event) => { state.month = event.target.value; await refresh(); });
@@ -57,7 +56,6 @@ function renderTab(tab) {
   if (tab === "schedule") renderSchedule(body);
   if (tab === "payroll") renderPayroll(body);
   if (tab === "staff") renderStaff(body);
-  if (tab === "mis") renderMis(body);
 }
 
 function renderSchedule(body) {
@@ -109,36 +107,6 @@ function renderStaff(body) {
   document.querySelectorAll("[data-staff-form]").forEach((form) => form.addEventListener("submit", saveStaff));
 }
 
-function renderMis(body) {
-  const { mis } = state.data;
-  body.innerHTML = `<div class="admin-grid">
-    <section class="section compact"><header><h2>Renovatio API</h2><span>${mis?.hasApiKey ? "ключ сохранен" : "ключ не задан"}</span></header>
-      <form id="misForm" class="stack-form">
-        <label>Base URL<input name="baseUrl" value="${escapeValue(mis?.baseUrl || "https://app.rnova.org/api/public")}" required></label>
-        <label>Версия API<input name="apiVersion" value="${escapeValue(mis?.apiVersion || "")}" placeholder="например v1"></label>
-        <label>API key<input name="apiKey" value="" placeholder="${mis?.hasApiKey ? "оставьте пустым, чтобы не показывать ключ" : "вставьте ключ"}"></label>
-        <div class="method-grid">
-          ${methodInput("clinicsMethod", "Клиники", mis?.clinicsMethod || "getClinics")}
-          ${methodInput("usersMethod", "Пользователи", mis?.usersMethod || "getUsers")}
-          ${methodInput("appointmentsMethod", "Записи", mis?.appointmentsMethod || "getAppointments")}
-          ${methodInput("paymentsMethod", "Платежи", mis?.paymentsMethod || "getPayments")}
-          ${methodInput("invoicesMethod", "Счета", mis?.invoicesMethod || "getInvoices")}
-          ${methodInput("servicesMethod", "Услуги", mis?.servicesMethod || "getServices")}
-          ${methodInput("serviceCategoriesMethod", "Категории услуг", mis?.serviceCategoriesMethod || "getServiceCategories")}
-        </div>
-        <div class="form-actions"><button type="submit" ${state.ctx.can("administrators.integration") ? "" : "disabled"}>Сохранить интеграцию</button><button id="misTest" type="button" ${state.ctx.can("administrators.integration") ? "" : "disabled"}>Проверить параметры</button></div>
-      </form></section>
-    <section class="section"><header><h2>Что будет синхронизироваться</h2></header>
-      <div class="mis-map"><div><strong>Пользователи</strong><span>сопоставление администраторов по ID Renovatio</span></div><div><strong>Записи и визиты</strong><span>оплаченные визиты за месяц, закрепленные за администратором</span></div><div><strong>Счета, платежи, услуги</strong><span>выручка категории «Анализы» без отмен и возвратов</span></div></div>
-      <pre id="misResult"></pre></section></div>`;
-  document.querySelector("#misForm").addEventListener("submit", saveMis);
-  document.querySelector("#misTest").addEventListener("click", testMis);
-}
-
-function methodInput(name, label, value) {
-  return `<label>${label}<input name="${name}" value="${escapeValue(value)}"></label>`;
-}
-
 async function savePayrollSettings(event) {
   event.preventDefault();
   await state.ctx.api("/api/modules/administrators/payroll/settings", { method: "PUT", body: JSON.stringify({ month: state.month, ...Object.fromEntries(new FormData(event.currentTarget)) }) });
@@ -153,20 +121,6 @@ async function saveStaff(event) {
   await state.ctx.api(`/api/modules/administrators/staff/${event.currentTarget.dataset.staffForm}`, { method: "PUT", body: JSON.stringify(data) });
   state.ctx.notify("Администратор обновлен");
   await refresh();
-}
-
-async function saveMis(event) {
-  event.preventDefault();
-  const data = Object.fromEntries(new FormData(event.currentTarget));
-  if (!data.apiKey && state.data.mis?.hasApiKey) delete data.apiKey;
-  await state.ctx.api("/api/modules/administrators/mis/settings", { method: "PUT", body: JSON.stringify({ ...state.data.mis, ...data }) });
-  state.ctx.notify("Настройки МИС сохранены");
-  await refresh();
-}
-
-async function testMis() {
-  const result = await state.ctx.api("/api/modules/administrators/mis/test", { method: "POST", body: "{}" });
-  document.querySelector("#misResult").textContent = JSON.stringify(result, null, 2);
 }
 
 function openDayEditor(date) {

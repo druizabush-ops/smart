@@ -37,10 +37,4 @@ export function registerRoutes(router, { service }) {
     return { ok: true };
   }, { permission: "administrators.payroll" });
 
-  router.put("/api/modules/administrators/mis/settings", async ({ req, session, requestId }) => {
-    service.saveMisSettings(await readJson(req), { user: session.user, requestId });
-    return { ok: true };
-  }, { permission: "administrators.integration" });
-
-  router.post("/api/modules/administrators/mis/test", () => service.misConnectionInfo(), { permission: "administrators.integration" });
 }

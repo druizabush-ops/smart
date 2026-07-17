@@ -112,6 +112,7 @@ th { color: var(--muted); font-size: 12px; text-transform: uppercase; }
 .user-unlinked:hover { background: #fff1d2; }
 .unlinked-badge { display: inline-block; border: 1px solid #e5aa45; border-radius: 999px; background: #fff3d8; padding: 4px 8px; color: #8a5700; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .password-protected { color: var(--muted); letter-spacing: 2px; cursor: help; }
+.renovatio-link-select { min-width: 230px; }
 .system-list { margin: 0; }
 .system-list div { display: grid; grid-template-columns: 220px 1fr; gap: 20px; border-bottom: 1px solid var(--line); padding: 14px 0; }
 .system-list dt { color: var(--muted); }

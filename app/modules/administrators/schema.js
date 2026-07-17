@@ -126,25 +126,6 @@ export function parsePayrollInput(input) {
   };
 }
 
-export function parseMisSettings(input) {
-  const baseUrl = String(input.baseUrl || "").trim().replace(/\/+$/, "");
-  const apiVersion = String(input.apiVersion || "").trim().replace(/^\/+|\/+$/g, "");
-  const apiKey = String(input.apiKey || "").trim();
-  if (!/^https?:\/\/.+/i.test(baseUrl)) throw validationError("Укажите корректный URL Renovatio API.");
-  return {
-    baseUrl,
-    apiVersion,
-    apiKey,
-    clinicsMethod: method(input.clinicsMethod, "getClinics"),
-    usersMethod: method(input.usersMethod, "getUsers"),
-    appointmentsMethod: method(input.appointmentsMethod, "getAppointments"),
-    paymentsMethod: method(input.paymentsMethod, "getPayments"),
-    invoicesMethod: method(input.invoicesMethod, "getInvoices"),
-    servicesMethod: method(input.servicesMethod, "getServices"),
-    serviceCategoriesMethod: method(input.serviceCategoriesMethod, "getServiceCategories")
-  };
-}
-
 function positiveNumber(value, label) {
   const number = Number(value);
   if (!Number.isFinite(number) || number <= 0) throw validationError(`${label}: укажите число больше 0.`);
@@ -165,10 +146,4 @@ function boundedInteger(value, label, min, max) {
 
 function flag(value) {
   return value === true || value === "true" || value === "1" || value === 1 ? 1 : 0;
-}
-
-function method(value, fallback) {
-  const clean = String(value || fallback).trim();
-  if (!/^[a-zA-Z][a-zA-Z0-9_]{1,80}$/.test(clean)) throw validationError("Название метода Renovatio указано некорректно.");
-  return clean;
 }

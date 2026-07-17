@@ -23,7 +23,7 @@ test("empty storage migrates and health endpoint responds", async (t) => {
   const response = await fetch(`${baseUrl}/api/health`);
   assert.equal(response.status, 200);
   assert.equal((await response.json()).status, "ok");
-  assert.equal(app.context.storage.prepare("SELECT COUNT(*) AS count FROM platform_migrations").get().count, 7);
+  assert.equal(app.context.storage.prepare("SELECT COUNT(*) AS count FROM platform_migrations").get().count, 8);
   const user = app.context.storage.prepare("SELECT password_hash FROM platform_users WHERE username = 'админ'").get();
   assert.equal(user.password_hash.includes("админ"), false);
 });
@@ -96,7 +96,8 @@ test("default super admin exists with full permissions", async (t) => {
   assert.equal(session.user.roleId, "admin");
   assert.ok(session.user.permissions.includes("platform.settings.manage"));
   assert.ok(session.user.permissions.includes("administrators.manage"));
-  assert.ok(session.user.permissions.includes("administrators.integration"));
+  assert.ok(session.user.permissions.includes("renovatio.manage"));
+  assert.ok(session.user.permissions.includes("renovatio.link"));
 });
 
 test("employee profile is linked to exactly one platform user", async (t) => {
@@ -191,6 +192,45 @@ test("administrator schedule autofill continues 2/2 rotation and respects holida
   assert.equal(savedSettings.fullShiftRunDays, 3);
   assert.deepEqual(savedSettings.halfShiftWeekdays, [2, 4]);
   assert.deepEqual(savedSettings.staffOrder, staff.map((item) => item.id).reverse());
+});
+
+test("Renovatio users can be linked manually to employee profiles", async (t) => {
+  const { app, baseUrl } = await startTestApp(t);
+  const login = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "админ", password: "админ" }) });
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  const session = await login.json();
+  const headers = { cookie, "content-type": "application/json", "x-csrf-token": session.csrfToken };
+  const user = app.context.storage.prepare("SELECT id FROM platform_users WHERE username = '1'").get();
+  const employeeResponse = await fetch(`${baseUrl}/api/admin/employees`, { method: "POST", headers, body: JSON.stringify({
+    userId: user.id, fullName: "Сотрудник для Renovatio", birthDate: "1991-01-02", employmentStartDate: "2026-07-01", phone: "", email: ""
+  }) });
+  const employeeId = (await employeeResponse.json()).id;
+  const settings = await fetch(`${baseUrl}/api/modules/renovatio/settings`, { method: "PUT", headers,
+    body: JSON.stringify({ baseUrl: "https://app.rnova.org/api/public", apiVersion: "", usersMethod: "getUsers", apiKey: "test-key" }) });
+  assert.equal(settings.status, 200);
+  const originalFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input, options) => {
+    if (String(input) === "https://app.rnova.org/api/public/getUsers") {
+      assert.equal(options.method, "POST");
+      assert.equal(options.headers["content-type"], "application/x-www-form-urlencoded");
+      assert.equal(String(options.body), "api_key=test-key&show_all=1");
+      return new Response(JSON.stringify({ error: 0, data: [{ id: "rn-42", name: "Пользователь МИС", phone: "+7", email: "mis@example.com", role_titles: ["Администратор"] }] }),
+        { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return originalFetch(input, options);
+  });
+  const sync = await fetch(`${baseUrl}/api/modules/renovatio/sync-users`, { method: "POST", headers, body: "{}" });
+  assert.equal(sync.status, 200);
+  assert.equal((await sync.json()).count, 1);
+
+  const linked = await fetch(`${baseUrl}/api/modules/renovatio/employee-link`, { method: "PUT", headers,
+    body: JSON.stringify({ employeeProfileId: employeeId, externalUserId: "rn-42" }) });
+  assert.equal(linked.status, 200);
+  const overview = await fetch(`${baseUrl}/api/modules/renovatio/overview`, { headers: { cookie } });
+  const data = await overview.json();
+  assert.equal(data.users[0].name, "Пользователь МИС");
+  assert.equal(data.links[0].employeeProfileId, employeeId);
+  assert.equal(data.links[0].externalUserId, "rn-42");
 });
 
 test("server permission check returns 403 for a restricted role", async (t) => {

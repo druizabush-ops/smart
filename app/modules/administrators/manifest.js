@@ -3,17 +3,16 @@ export const manifest = Object.freeze({
   version: "1.3.0",
   schemaVersion: 4,
   label: "Администраторы",
-  description: "График работы, настройки KPI, расчет зарплаты администраторов и подключение к МИС Renovatio.",
+  description: "График работы, настройки KPI и расчет зарплаты администраторов.",
   owner: "operations",
   nav: { path: "/administrators", icon: "calendar-days", group: "Работа", order: 100, hidden: false },
-  settings: { label: "Администраторы и МИС", path: "/administrators", permission: "administrators.manage", order: 100 },
+  settings: { label: "Администраторы", path: "/administrators", permission: "administrators.manage", order: 100 },
   client: { entry: "/modules/administrators/index.js" },
   server: { apiPrefix: "/api/modules/administrators" },
   permissions: [
     { id: "administrators.view", label: "Просмотр администраторов" },
     { id: "administrators.manage", label: "Управление администраторами и графиком" },
-    { id: "administrators.payroll", label: "Расчет зарплаты администраторов" },
-    { id: "administrators.integration", label: "Настройка интеграции с МИС" }
+    { id: "administrators.payroll", label: "Расчет зарплаты администраторов" }
   ],
   requiredPermission: "administrators.view",
   dependencies: [],
