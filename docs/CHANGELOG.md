@@ -2,6 +2,32 @@
 
 This file is the shared memory of the project. Codex must read it before pulling, merging, or starting work on another computer.
 
+## 2026-07-19 - Smart Lab Monitor integrated as the Laboratory module
+
+### What changed
+
+- Added the `Лаборатория` module to the common SMART PO navigation and server process.
+- Migrated the Smart Lab Monitor dashboard, Gemotest and weapon workflows, PDF handling, email delivery, MAX hand-off, background monitoring, diagnostics, and settings UI.
+- Renamed the bundled Chrome extension to `SMART PO Лаборатория` and changed its local connection from port `4187` to the module path on SMART PO port `4280`.
+- Added the required mail and PDF runtime dependencies to the root application.
+- Imported the existing local settings, SQLite state, test visits, and result PDFs into the ignored `runtime-dev/lab-monitor` directory on the development Mac.
+
+### Why it changed
+
+Laboratory monitoring should be part of the shared system instead of a separately launched local application, while preserving the ready-made test data and workstation settings.
+
+### Database impact
+
+No platform migration. The laboratory module keeps its existing module-owned SQLite database under the platform runtime data directory.
+
+### Operational impact
+
+Run only SMART PO on port `4280`. Open `Лаборатория` from the main navigation. Reload the unpacked Chrome extension from `app/modules/lab_monitor/legacy/extension/max-helper` so it uses the new name and address.
+
+### Validation
+
+Ran `npm run check`, the complete `npm test` suite (30 tests), direct HTTP checks for the module dashboard, and a browser visual check with imported test visits. No browser console errors were reported.
+
 ## 2026-07-17 - Configurable administrator payroll formula
 
 ### What changed
@@ -464,3 +490,27 @@ npm test
 ### Manual steps after pulling
 
 Read `docs/UPDATE_WORKFLOW.md` and the newest entries in this file before continuing development.
+## 2026-07-19 - Модуль «Справки» на основе SPRAVKI V2
+
+### Что изменилось
+
+- Логика отдельного приложения `V2` перенесена в автономный модуль платформы `spravki`.
+- Добавлены клиники, услуги, заявки, серверные переходы статусов, расчеты с клиниками и касса/инкассация.
+- Отдельная авторизация V2 заменена общей сессией и permissions платформы.
+- Добавлены permissions `spravki.view`, `spravki.manage`, `spravki.finance`, `spravki.admin` и ссылка в настройках модулей.
+- Добавлен встроенный интерфейс с экранами заявок, финансов, кассы и настроек.
+
+### Влияние на базу
+
+Миграция `spravki` версии 1 создает таблицы `spravki_clinics`, `spravki_services`, `spravki_clinic_services`, `spravki_requests`, `spravki_payments` и `spravki_cash_expenses`.
+
+### Границы переноса
+
+MAX-бот, invite-коды, отдельные login-страницы и файловые вложения V2 пока не включены: для них нужен следующий адаптер транспорта и безопасное файловое хранилище платформы. Offline-idempotency сохранена через `local_id`.
+
+### Проверка
+
+```powershell
+npm run check
+npm test
+```

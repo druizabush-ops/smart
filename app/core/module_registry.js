@@ -66,6 +66,13 @@ export class ModuleRegistry {
     for (const module of this.modules) module.registerSubscriptions?.(eventBus, { ...context, moduleId: module.manifest.id });
   }
 
+  async handleRequest(req, res, context) {
+    for (const module of this.modules) {
+      if (module.handleRequest && await module.handleRequest(req, res, { ...context, moduleId: module.manifest.id })) return true;
+    }
+    return false;
+  }
+
   call(callerId, targetId, operation, input, context) {
     const caller = this.byId.get(callerId);
     const target = this.byId.get(targetId);

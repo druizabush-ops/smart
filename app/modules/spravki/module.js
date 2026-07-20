@@ -1,0 +1,2 @@
+import {manifest} from "./manifest.js";import {migration001} from "./migrations/001_initial.js";import {SpravkiRepository} from "./repository.js";import {SpravkiService} from "./service.js";import {registerRoutes} from "./routes.js";
+export const spravkiModule={manifest,migrations:[migration001],registerRoutes(router,context){const repository=new SpravkiRepository(context.storage);const service=new SpravkiService({storage:context.storage,repository,audit:context.audit,events:context.events});registerRoutes(router,{service});},publicServices:{},registerSubscriptions(){}};

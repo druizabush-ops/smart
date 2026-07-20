@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "SMART PO Лаборатория",
+  "version": "1.0.31",
+  "description": "Связывает модуль SMART PO «Лаборатория» с МИС Renovatio и MAX Web.",
+  "permissions": ["storage", "clipboardWrite", "cookies", "tabs", "alarms"],
+  "host_permissions": [
+    "http://*/*",
+    "https://web.max.ru/*",
+    "https://app.rnova.org/*",
+    "https://*.rnova.org/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*"],
+      "js": ["rnova-page.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://web.max.ru/*"],
+      "js": ["max-page.js"],
+      "css": ["max-page.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://app.rnova.org/*"],
+      "js": ["settings.js", "mis-page.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["settings.js", "ready-notifier.js"],
+      "css": ["ready-notifier.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

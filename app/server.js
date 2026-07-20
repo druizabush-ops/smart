@@ -19,6 +19,8 @@ import { administratorsModule } from "./modules/administrators/module.js";
 import { renovatioModule } from "./modules/renovatio/module.js";
 import { visitsModule } from "./modules/visits/module.js";
 import { financesModule } from "./modules/finances/module.js";
+import { labMonitorModule } from "./modules/lab_monitor/module.js";
+import { spravkiModule } from "./modules/spravki/module.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml" };
@@ -30,7 +32,7 @@ export function createApplication(overrides = {}) {
   runMigrations(storage, "platform", coreMigrations);
   seedPlatform(storage);
 
-  const registry = new ModuleRegistry([renovatioModule, visitsModule, financesModule, administratorsModule, exampleModule]);
+  const registry = new ModuleRegistry([renovatioModule, visitsModule, financesModule, spravkiModule, labMonitorModule, administratorsModule, exampleModule]);
   for (const module of registry.modules) runMigrations(storage, module.manifest.id, module.migrations || []);
 
   const permissions = new PermissionService(storage);
@@ -49,9 +51,10 @@ export function createApplication(overrides = {}) {
 
   const server = http.createServer(async (req, res) => {
     if (await router.handle(req, res)) return;
+    if (await registry.handleRequest(req, res, context)) return;
     serveStatic(req, res);
   });
-  return { server, context, close: () => storage.close() };
+  return { server, context, close: () => { labMonitorModule.close?.(); storage.close(); } };
 }
 
 function serveStatic(req, res) {

@@ -15,5 +15,10 @@
     "restore": "node scripts/restore.js",
     "check": "node scripts/check-module-boundaries.js",
     "test": "node --test --test-concurrency=1"
+  },
+  "dependencies": {
+    "express": "^5.2.1",
+    "nodemailer": "^9.0.1",
+    "pdf-parse": "^2.4.5"
   }
 }

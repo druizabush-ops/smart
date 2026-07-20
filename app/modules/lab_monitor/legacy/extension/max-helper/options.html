@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SMART PO Лаборатория</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main class="options">
+      <header>
+        <strong>SMART PO Лаборатория</strong>
+        <span id="statusText">Настройки сохраняются автоматически</span>
+      </header>
+
+      <section class="group">
+        <h1>МИС</h1>
+        <label class="switch-row">
+          <span>
+            <strong>Тихая автопроверка</strong>
+            <small>Не показывать окно SMART на странице МИС во время обычной проверки.</small>
+          </span>
+          <input id="misPanelQuiet" type="checkbox" role="switch" />
+        </label>
+        <label class="switch-row">
+          <span>
+            <strong>Показывать только ошибки</strong>
+            <small>Если проверка сломалась, окно появится с понятной причиной.</small>
+          </span>
+          <input id="misPanelShowErrors" type="checkbox" role="switch" />
+        </label>
+      </section>
+
+      <section class="group">
+        <h1>Новые результаты</h1>
+        <label class="switch-row">
+          <span>
+            <strong>Значок на сайтах</strong>
+            <small>Показывать поверх страниц, что появились новые результаты Гемотеста.</small>
+          </span>
+          <input id="readyNotifierEnabled" type="checkbox" role="switch" />
+        </label>
+        <label class="switch-row">
+          <span>
+            <strong>Скрывать после перехода</strong>
+            <small>Когда админ нажал на значок и открыл SMART, больше не показывать этот же счетчик.</small>
+          </span>
+          <input id="readyNotifierDismissOnOpen" type="checkbox" role="switch" />
+        </label>
+      </section>
+    </main>
+
+    <script src="settings.js"></script>
+    <script src="options.js"></script>
+  </body>
+</html>

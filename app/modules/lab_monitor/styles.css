@@ -1,0 +1,7 @@
+.lab-monitor-frame {
+  display: block;
+  width: 100%;
+  min-height: calc(100vh - 70px);
+  border: 0;
+  background: #f3f5f8;
+}

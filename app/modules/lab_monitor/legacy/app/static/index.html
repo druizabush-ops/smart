@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="smart-lab-monitor" content="1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Мониторинг анализов</title>
+    <link rel="icon" href="/lab-monitor-app/assets/smart-lab-icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/lab-monitor-app/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <img src="/lab-monitor-app/assets/smart-lab-icon.svg" alt="" />
+        <h1>Мониторинг анализов</h1>
+      </div>
+      <div class="topbar-actions">
+        <button id="refreshInfoBtn" class="topbar-icon-btn primary" type="button" title="Обновить информацию" aria-label="Обновить информацию">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 11a8 8 0 0 0-14.2-5" />
+            <path d="M4 5v5h5" />
+            <path d="M4 13a8 8 0 0 0 14.2 5" />
+            <path d="M20 19v-5h-5" />
+          </svg>
+        </button>
+        <button id="settingsBtn" class="topbar-icon-btn" type="button" title="Настройки" aria-label="Настройки">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" />
+            <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1A2 2 0 1 1 4.2 17l.1-.1A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.6-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.4 7A2 2 0 1 1 7.2 4.2l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.6V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.6h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1A2 2 0 1 1 20.2 7l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.6 1h.2a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.6 1Z" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="app-shell">
+      <aside class="sidebar" id="sidebarNav">
+        <button type="button" class="side-link gemotest" data-section="lab">
+          <span>Гемотест</span>
+          <i class="nav-dot" aria-hidden="true"></i>
+        </button>
+        <button type="button" class="side-link weapon" data-section="weapon">Оружие</button>
+        <button type="button" class="side-link muted" data-section="canceled">Отмененные</button>
+        <button type="button" class="side-link tutorial" id="tutorialBtn">Обучение</button>
+      </aside>
+
+      <section class="content">
+        <section class="stats" id="stats"></section>
+
+        <section class="filters">
+          <div class="search-stack">
+            <input id="searchInput" type="search" placeholder="ФИО, заявка, счет" />
+            <div class="display-controls">
+              <label class="display-control">
+                <span>Тип отображения</span>
+                <div class="mode-switch" id="modeTabs" aria-label="Тип отображения">
+                  <button type="button" data-mode="all">Списком</button>
+                  <button type="button" data-mode="status">По группам</button>
+                </div>
+              </label>
+              <label class="display-control hidden" id="sentSortControl">
+                <span>Отображение отправленных</span>
+                <div class="mode-switch sent-sort-switch" id="sentSortTabs" aria-label="Отображение отправленных">
+                  <button type="button" data-sent-sort="sent_at_desc">Последние</button>
+                  <button type="button" data-sent-sort="visit_date_desc">По дате визита</button>
+                </div>
+              </label>
+            </div>
+          </div>
+          <input id="phoneInput" type="search" inputmode="tel" placeholder="Телефон" />
+          <select id="periodFilter">
+            <option value="smart_days">Умный период</option>
+            <option value="today">Сегодня</option>
+            <option value="yesterday">Вчера</option>
+            <option value="current_week">Неделя до сегодня</option>
+            <option value="current_month">Текущий месяц</option>
+            <option value="custom">Вручную</option>
+            <option value="">Весь загруженный период</option>
+          </select>
+          <label class="smart-period" id="smartPeriodControl">
+            <span>Дней назад</span>
+            <input id="smartDaysInput" type="number" min="1" max="365" />
+          </label>
+          <input id="dateFromInput" type="date" class="custom-period" />
+          <input id="dateToInput" type="date" class="custom-period" />
+        </section>
+        <div class="period-hint period-hint-row" id="periodHint"></div>
+
+        <section id="visits" class="visits"></section>
+        <div class="load-more-row">
+          <button type="button" id="loadMoreVisitsBtn" hidden>Показать ещё</button>
+        </div>
+      </section>
+    </main>
+
+    <dialog id="settingsDialog" class="settings-dialog">
+      <form id="settingsForm" method="dialog">
+        <header class="dialog-header">
+          <div>
+            <h2>Настройки</h2>
+            <p>Основные параметры SMART</p>
+          </div>
+          <button type="button" id="closeSettings" class="icon-btn">x</button>
+        </header>
+
+        <div class="settings-stack">
+          <section class="settings-card">
+            <header>
+              <h3>Основное</h3>
+            </header>
+            <div class="settings-grid compact">
+              <label>Дата начала работы<input name="visitsDateFrom" placeholder="01.06.2026 00:00" /></label>
+              <label>Опрос, минут<input name="pollIntervalMinutes" type="number" min="1" /></label>
+              <label>Хранить PDF, дней<input name="resultPdfRetentionDays" type="number" min="0" /></label>
+              <label class="checkbox-setting">
+                <input name="showStatsDashboard" type="checkbox" />
+                <span>Показывать верхний дашборд</span>
+              </label>
+              <label class="checkbox-setting">
+                <input id="strictPeriodInput" name="strictPeriod" type="checkbox" />
+                <span>Строго фильтровать по датам</span>
+              </label>
+            </div>
+          </section>
+
+          <section class="settings-card">
+            <header>
+              <h3>Гемотест</h3>
+            </header>
+            <div class="settings-grid compact">
+              <label>Обратить внимание через дней<input name="labAttentionDays" type="number" min="1" /></label>
+              <label>Проверять заявку, раз<input name="labRequestLookupMaxAttempts" type="number" min="1" /></label>
+              <label class="wide">Ключевые слова лабораторных услуг<input name="labServiceKeywords" /></label>
+              <label class="checkbox-setting">
+                <input name="labRequestLookupLimitEnabled" type="checkbox" />
+                <span>Не искать номер заявки после лимита</span>
+              </label>
+            </div>
+          </section>
+
+          <section class="settings-card">
+            <header>
+              <h3>Оружие</h3>
+            </header>
+            <div class="settings-grid compact">
+              <label>Отправить в лабораторию, дней<input name="weaponSendDeadlineDays" type="number" min="1" /></label>
+              <label>Отдать пациенту, дней<input name="weaponGiveDeadlineDays" type="number" min="1" /></label>
+            </div>
+          </section>
+
+          <section class="settings-card">
+            <header>
+              <h3>Расширение и MAX</h3>
+            </header>
+            <div class="settings-grid compact">
+              <label class="wide">URL MAX Web<input name="messengerUrl" /></label>
+              <label class="wide">Текст сообщения MAX<textarea name="messengerMessageTemplate" rows="3"></textarea></label>
+              <label class="wide">Дополнительный текст MAX<textarea name="messengerMessageExtra" rows="3" placeholder="Добавится после основного текста"></textarea></label>
+            </div>
+            <p class="settings-note">Переменные: <code>{patientFirstMiddle}</code>, <code>{patientName}</code>, <code>{labRequestNumber}</code>, <code>{visitId}</code>.</p>
+            <div class="dialog-actions bulk-actions">
+              <button type="button" id="installExtensionBtn">Установить расширение</button>
+              <button type="button" id="openExtensionOptionsBtn">Настройки расширения</button>
+              <button type="button" id="refreshMisSessionBtn">Обновить сессию МИС</button>
+            </div>
+            <div id="extensionInstallResult" class="bulk-result"></div>
+            <div id="misSessionResult" class="bulk-result"></div>
+          </section>
+
+          <section class="settings-card">
+            <header>
+              <h3>Автозапуск</h3>
+            </header>
+            <div class="dialog-actions bulk-actions">
+              <button type="button" id="enableAutostartBtn">Добавить в автозапуск</button>
+              <button type="button" id="disableAutostartBtn">Убрать из автозапуска</button>
+            </div>
+            <div id="autostartResult" class="bulk-result"></div>
+          </section>
+
+          <section class="settings-card">
+            <header>
+              <h3>Диагностика системы</h3>
+            </header>
+            <div class="dialog-actions bulk-actions">
+              <button type="button" id="refreshDiagnosticsBtn">Проверить состояние</button>
+            </div>
+            <div id="diagnosticsResult" class="bulk-result"></div>
+          </section>
+
+          <section class="settings-card">
+            <header>
+              <h3>Стартовая сверка</h3>
+            </header>
+            <div class="settings-grid compact">
+              <label class="wide">Контрольный пациент / визит / заявка<input id="bulkSentAnchorInput" autocomplete="off" /></label>
+            </div>
+            <div class="dialog-actions bulk-actions">
+              <button type="button" id="bulkSentPreviewBtn">Проверить</button>
+              <button type="button" id="bulkSentApplyBtn" class="primary">Пометить отправленными</button>
+            </div>
+            <div id="bulkSentResult" class="bulk-result"></div>
+          </section>
+
+          <section class="settings-card">
+            <header>
+              <h3>Почта</h3>
+            </header>
+            <div class="settings-grid compact">
+              <label>Host<input name="smtp.host" /></label>
+              <label>Port<input name="smtp.port" type="number" /></label>
+              <label>Secure<select name="smtp.secure"><option value="false">Нет</option><option value="true">Да</option></select></label>
+              <label>User<input name="smtp.user" /></label>
+              <label>Password<input name="smtp.pass" type="password" autocomplete="off" /></label>
+              <label>From<input name="smtp.from" /></label>
+            </div>
+          </section>
+
+          <details class="settings-card technical-settings">
+            <summary>Технические параметры МИС</summary>
+            <div class="settings-grid compact">
+              <label>API key МИС<input name="apiKey" type="password" autocomplete="off" /></label>
+              <label>Doctor ID<input name="doctorId" /></label>
+              <label>Имя врача<input name="doctorName" /></label>
+              <label>Clinic ID<input name="clinicId" /></label>
+              <label>Lab ID<input name="labId" /></label>
+              <label>Пауза detail, мс<input name="internalRequestDelayMs" type="number" min="0" /></label>
+              <label class="wide">Detail URL<input name="internalDetailUrlTemplate" placeholder="https://app.rnova.org/appointments/api/default/detail?id={appointmentId}" /></label>
+              <label class="wide">Cookie сессии МИС<input name="internalCookie" type="password" autocomplete="off" /></label>
+            </div>
+          </details>
+        </div>
+
+        <div class="dialog-actions settings-footer">
+          <button type="submit" class="primary">Сохранить</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="errorDialog" class="error-dialog" aria-labelledby="errorDialogTitle">
+      <form method="dialog">
+        <header class="dialog-header">
+          <h2 id="errorDialogTitle">Ошибка</h2>
+          <button type="button" id="closeErrorDialog" class="icon-btn">x</button>
+        </header>
+        <div class="error-dialog-body">
+          <strong id="errorDialogMessage"></strong>
+          <div id="errorDialogHint" class="error-dialog-hint" hidden>
+            <span>Что сделать</span>
+            <p id="errorDialogHintText"></p>
+          </div>
+          <pre id="errorDialogDetails"></pre>
+        </div>
+        <div class="dialog-actions">
+          <button type="submit" class="primary">Понятно</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="weaponAlertDialog" class="error-dialog weapon-alert" aria-labelledby="weaponAlertTitle">
+      <form method="dialog">
+        <header class="dialog-header">
+          <h2 id="weaponAlertTitle">Есть неотправленные анализы на оружие</h2>
+          <button type="button" id="closeWeaponAlertDialog" class="icon-btn">x</button>
+        </header>
+        <div class="error-dialog-body">
+          <strong id="weaponAlertMessage"></strong>
+          <pre id="weaponAlertDetails"></pre>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" id="remindWeaponTomorrowBtn">Напомнить завтра</button>
+          <button type="button" id="skipWeaponAlertBtn" class="primary">Пропустить</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="tutorialOverlay" class="tutorial-overlay" hidden>
+      <div class="tutorial-dim" aria-hidden="true"></div>
+      <div id="tutorialSpotlight" class="tutorial-spotlight" aria-hidden="true"></div>
+      <section id="tutorialPanel" class="tutorial-panel" aria-live="polite" aria-labelledby="tutorialTitle">
+        <header class="tutorial-panel-header">
+          <span id="tutorialCounter"></span>
+          <button type="button" id="closeTutorialBtn" class="icon-btn">x</button>
+        </header>
+        <h2 id="tutorialTitle"></h2>
+        <div id="tutorialBody" class="tutorial-body"></div>
+        <div class="tutorial-actions">
+          <button type="button" id="tutorialPrevBtn">Назад</button>
+          <button type="button" id="tutorialFinishBtn">Завершить</button>
+          <button type="button" id="tutorialNextBtn" class="primary">Дальше</button>
+        </div>
+      </section>
+    </div>
+
+    <script src="/lab-monitor-app/app.js"></script>
+  </body>
+</html>

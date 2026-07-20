@@ -1,0 +1,36 @@
+import { sqlNow } from "../../core/storage/database.js";
+
+const requestSelect = `SELECT r.id, r.local_id AS localId, r.number, r.patient_name AS patientName, r.patient_phone AS patientPhone,
+ r.clinic_id AS clinicId, c.name AS clinicName, r.service_id AS serviceId, s.name AS serviceName, r.status,
+ r.fields_json AS fieldsJson, r.comment, r.client_paid_at AS clientPaidAt, r.clinic_paid_at AS clinicPaidAt,
+ r.created_at AS createdAt, r.updated_at AS updatedAt, s.purchase_price_minor AS purchasePriceMinor, s.sale_price_minor AS salePriceMinor
+ FROM spravki_requests r JOIN spravki_clinics c ON c.id=r.clinic_id JOIN spravki_services s ON s.id=r.service_id`;
+
+export class SpravkiRepository {
+  constructor(storage) { this.storage = storage; }
+  bootstrap() { return { clinics: this.clinics(), services: this.services(), requests: this.requests(), finance: this.finance(), cash: this.cash() }; }
+  clinics(all = false) { return this.storage.prepare(`SELECT id,name,active,created_at AS createdAt FROM spravki_clinics ${all ? "" : "WHERE active=1"} ORDER BY active DESC,name`).all().map(boolActive); }
+  services(all = false) {
+    const rows = this.storage.prepare(`SELECT id,name,purchase_price_minor AS purchasePriceMinor,sale_price_minor AS salePriceMinor,fields_json AS fieldsJson,active,created_at AS createdAt FROM spravki_services ${all ? "" : "WHERE active=1"} ORDER BY active DESC,name`).all();
+    const links = this.storage.prepare("SELECT clinic_id AS clinicId,service_id AS serviceId FROM spravki_clinic_services").all();
+    return rows.map((r) => ({ ...boolActive(r), fields: JSON.parse(r.fieldsJson || "[]"), clinicIds: links.filter((x) => x.serviceId === r.id).map((x) => x.clinicId) }));
+  }
+  requests() { return this.storage.prepare(`${requestSelect} ORDER BY r.created_at DESC LIMIT 500`).all().map(mapRequest); }
+  request(id) { const row = this.storage.prepare(`${requestSelect} WHERE r.id=?`).get(id); return row ? mapRequest(row) : null; }
+  createRequest(input, userId, tx = this.storage) {
+    if (input.localId) { const found = tx.prepare("SELECT id FROM spravki_requests WHERE local_id=?").get(input.localId); if (found) return found.id; }
+    const now = sqlNow();
+    const sequence = tx.prepare("SELECT COALESCE(MAX(id),0)+1 AS value FROM spravki_requests").get().value;
+    return Number(tx.prepare(`INSERT INTO spravki_requests(local_id,number,patient_name,patient_phone,clinic_id,service_id,status,fields_json,comment,client_paid_at,created_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,'created',?,?,?,?,?,?)`)
+      .run(input.localId || null, `СП-${String(sequence).padStart(6,"0")}`, input.patientName, input.patientPhone, input.clinicId, input.serviceId, JSON.stringify(input.fields), input.comment, input.clientPaid ? now : null, userId, now, now).lastInsertRowid);
+  }
+  updateStatus(id, status, tx = this.storage) { return Number(tx.prepare("UPDATE spravki_requests SET status=?,updated_at=? WHERE id=?").run(status, sqlNow(), id).changes); }
+  saveClinic(input) { const now=sqlNow(); if (input.id) this.storage.prepare("UPDATE spravki_clinics SET name=?,active=?,updated_at=? WHERE id=?").run(input.name,+input.active,now,input.id); else input.id=Number(this.storage.prepare("INSERT INTO spravki_clinics(name,active,created_at,updated_at) VALUES(?,?,?,?)").run(input.name,+input.active,now,now).lastInsertRowid); return this.clinics(true).find((x)=>x.id===input.id); }
+  saveService(input) { const now=sqlNow(); this.storage.transaction((tx)=>{ if(input.id) tx.prepare("UPDATE spravki_services SET name=?,purchase_price_minor=?,sale_price_minor=?,active=?,updated_at=? WHERE id=?").run(input.name,input.purchasePriceMinor,input.salePriceMinor,+input.active,now,input.id); else input.id=Number(tx.prepare("INSERT INTO spravki_services(name,purchase_price_minor,sale_price_minor,active,created_at,updated_at) VALUES(?,?,?,?,?,?)").run(input.name,input.purchasePriceMinor,input.salePriceMinor,+input.active,now,now).lastInsertRowid); tx.prepare("DELETE FROM spravki_clinic_services WHERE service_id=?").run(input.id); const add=tx.prepare("INSERT INTO spravki_clinic_services(clinic_id,service_id) VALUES(?,?)"); input.clinicIds.forEach((id)=>add.run(id,input.id)); }); return this.services(true).find((x)=>x.id===input.id); }
+  finance() { return this.storage.prepare(`SELECT c.id AS clinicId,c.name AS clinicName,COALESCE(SUM(CASE WHEN r.status IN ('ready','delivered') THEN s.purchase_price_minor ELSE 0 END),0) AS purchaseTotalMinor,COALESCE(SUM(CASE WHEN r.status IN ('ready','delivered') THEN s.sale_price_minor ELSE 0 END),0) AS saleTotalMinor,COALESCE(SUM(CASE WHEN r.status IN ('ready','delivered') AND r.clinic_paid_at IS NULL THEN s.purchase_price_minor ELSE 0 END),0) AS debtTotalMinor,COALESCE((SELECT SUM(p.amount_minor) FROM spravki_payments p WHERE p.clinic_id=c.id),0) AS paidTotalMinor FROM spravki_clinics c LEFT JOIN spravki_requests r ON r.clinic_id=c.id LEFT JOIN spravki_services s ON s.id=r.service_id WHERE c.active=1 GROUP BY c.id ORDER BY c.name`).all(); }
+  payment(input,userId) { const now=sqlNow(); this.storage.prepare("INSERT INTO spravki_payments(clinic_id,amount_minor,comment,paid_at,created_by_user_id) VALUES(?,?,?,?,?)").run(input.clinicId,input.amountMinor,input.comment,now,userId); let left=input.amountMinor; const rows=this.storage.prepare(`SELECT r.id,s.purchase_price_minor AS price FROM spravki_requests r JOIN spravki_services s ON s.id=r.service_id WHERE r.clinic_id=? AND r.status IN ('ready','delivered') AND r.clinic_paid_at IS NULL ORDER BY r.updated_at`).all(input.clinicId); for(const row of rows){if(left<row.price)break;this.storage.prepare("UPDATE spravki_requests SET clinic_paid_at=?,updated_at=? WHERE id=?").run(now,now,row.id);left-=row.price;} }
+  cash() { const incomes=this.storage.prepare(`SELECT 'income:'||r.id AS id,'income' AS type,r.client_paid_at AS date,s.sale_price_minor AS amountMinor,'Оплата '||r.number AS title,r.patient_name AS details FROM spravki_requests r JOIN spravki_services s ON s.id=r.service_id WHERE r.client_paid_at IS NOT NULL`).all(); const expenses=this.storage.prepare(`SELECT 'expense:'||id AS id,'expense' AS type,occurred_at AS date,amount_minor AS amountMinor,'Инкассация' AS title,comment AS details FROM spravki_cash_expenses`).all(); const entries=[...incomes,...expenses].sort((a,b)=>b.date.localeCompare(a.date)); const incomeTotalMinor=incomes.reduce((s,x)=>s+x.amountMinor,0),expenseTotalMinor=expenses.reduce((s,x)=>s+x.amountMinor,0); return {balanceMinor:incomeTotalMinor-expenseTotalMinor,incomeTotalMinor,expenseTotalMinor,entries}; }
+  expense(input,userId) { this.storage.prepare("INSERT INTO spravki_cash_expenses(amount_minor,occurred_at,comment,created_by_user_id,created_at) VALUES(?,?,?,?,?)").run(input.amountMinor,input.occurredAt,input.comment,userId,sqlNow()); }
+  clinicHasService(clinicId,serviceId) { return Boolean(this.storage.prepare("SELECT 1 FROM spravki_clinic_services cs JOIN spravki_clinics c ON c.id=cs.clinic_id JOIN spravki_services s ON s.id=cs.service_id WHERE cs.clinic_id=? AND cs.service_id=? AND c.active=1 AND s.active=1").get(clinicId,serviceId)); }
+}
+function boolActive(r){return {...r,active:Boolean(r.active)};} function mapRequest(r){return {...r,fields:JSON.parse(r.fieldsJson||"{}")};}

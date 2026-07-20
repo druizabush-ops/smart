@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="SMART Lab">
+  <rect width="64" height="64" rx="14" fill="#f6f7f9"/>
+  <circle cx="32" cy="32" r="25" fill="#0f8a5f"/>
+  <path d="M23 16h18v5h-5v12.5l9.4 13.2c1.2 1.7 0 4.1-2.1 4.1H20.7c-2.1 0-3.3-2.4-2.1-4.1L28 33.5V21h-5z" fill="#ffffff"/>
+  <path d="M25.2 43.8h13.6l-5.9-8.4h-1.8z" fill="#9be7c3"/>
+  <circle cx="45.5" cy="18.5" r="6.5" fill="#dc2626"/>
+  <path d="M42.6 18.5l2 2.1 3.8-4" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

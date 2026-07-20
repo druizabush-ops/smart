@@ -1,0 +1,15 @@
+import { notFound, validationError } from "../../core/http/errors.js";
+import { parseClinic, parseMoneyAction, parseRequest, parseService, parseStatus } from "./schema.js";
+
+const transitions = { draft:["created","cancelled"],created:["sent_to_clinic","in_progress","cancelled"],sent_to_clinic:["in_progress","ready","cancelled"],in_progress:["ready","cancelled"],ready:["delivered","cancelled"],delivered:[],cancelled:[] };
+export class SpravkiService {
+  constructor({storage,repository,audit,events}){Object.assign(this,{storage,repository,audit,events});}
+  bootstrap(){return this.repository.bootstrap();}
+  settings(){return {clinics:this.repository.clinics(true),services:this.repository.services(true)};}
+  create(input,ctx){const data=parseRequest(input);if(!this.repository.clinicHasService(data.clinicId,data.serviceId))throw validationError("Услуга недоступна для выбранной клиники.");const id=this.storage.transaction((tx)=>{const result=this.repository.createRequest(data,ctx.user.id,tx);this.events.enqueue({eventType:"spravki.request.created.v1",producer:"spravki",actorUserId:ctx.user.id,organizationId:ctx.user.organization_id,entityId:id,payload:{clinicId:data.clinicId,serviceId:data.serviceId}},tx);return result;});this.audit.record({actorUserId:ctx.user.id,action:"request.created",moduleId:"spravki",entityType:"request",entityId:id,requestId:ctx.requestId});return this.repository.request(id);}
+  status(id,input,ctx){const next=parseStatus(input),current=this.repository.request(id);if(!current)throw notFound("Заявка не найдена.");if(!(transitions[current.status]||[]).includes(next))throw validationError(`Переход ${current.status} → ${next} недоступен.`);this.storage.transaction((tx)=>{this.repository.updateStatus(id,next,tx);this.events.enqueue({eventType:"spravki.request.status_changed.v1",producer:"spravki",actorUserId:ctx.user.id,organizationId:ctx.user.organization_id,entityId:id,payload:{from:current.status,to:next}},tx);});this.audit.record({actorUserId:ctx.user.id,action:"request.status_changed",moduleId:"spravki",entityType:"request",entityId:id,requestId:ctx.requestId,details:{from:current.status,to:next}});return this.repository.request(id);}
+  saveClinic(input,ctx){const result=this.repository.saveClinic(parseClinic(input));this.audit.record({actorUserId:ctx.user.id,action:"clinic.saved",moduleId:"spravki",entityType:"clinic",entityId:result.id,requestId:ctx.requestId});return result;}
+  saveService(input,ctx){const result=this.repository.saveService(parseService(input));this.audit.record({actorUserId:ctx.user.id,action:"service.saved",moduleId:"spravki",entityType:"service",entityId:result.id,requestId:ctx.requestId});return result;}
+  payment(input,ctx){const data=parseMoneyAction(input);if(!data.clinicId)throw validationError("Выберите клинику.");this.repository.payment(data,ctx.user.id);return this.repository.finance();}
+  expense(input,ctx){this.repository.expense(parseMoneyAction(input),ctx.user.id);return this.repository.cash();}
+}
