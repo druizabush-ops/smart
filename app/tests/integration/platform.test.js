@@ -23,7 +23,7 @@ test("empty storage migrates and health endpoint responds", async (t) => {
   const response = await fetch(`${baseUrl}/api/health`);
   assert.equal(response.status, 200);
   assert.equal((await response.json()).status, "ok");
-  assert.equal(app.context.storage.prepare("SELECT COUNT(*) AS count FROM platform_migrations").get().count, 13);
+  assert.equal(app.context.storage.prepare("SELECT COUNT(*) AS count FROM platform_migrations").get().count, 19);
   const user = app.context.storage.prepare("SELECT password_hash FROM platform_users WHERE username = 'админ'").get();
   assert.equal(user.password_hash.includes("админ"), false);
 });

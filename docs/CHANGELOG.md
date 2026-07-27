@@ -2,6 +2,51 @@
 
 This file is the shared memory of the project. Codex must read it before pulling, merging, or starting work on another computer.
 
+## 2026-07-26 - Prototype dental patient monitor
+
+### What changed
+
+- Added the separate `dental_monitor` module and navigation entry `Стоматологический монитор`.
+- Added a prototype route for doctor `Лепаев Андрей Николаевич` (Renovatio user ID `48946`).
+- Patient progress is reconstructed by stable Renovatio `patient_id` from completed visits and invoiced services:
+  - consultation: service `2600230`;
+  - A-silicone impression: service `2625651`;
+  - full/partial removable prosthesis: services `2600282`, `2600283`, `2600284`, `2625661`, `2625662`, `2625663`.
+- Added overdue control after consultation and impression, patient search/status filters, timeline details, contact date, notes, and archive control.
+- Added an inclusive date-range filter based on each patient's first invoice-linked consultation and displayed that date on patient cards.
+- Split removable prostheses from crowns. Crown patients now follow `consultation -> A-silicone impression -> crown installed`, while removable prosthesis patients retain their own final stage.
+- Crown completion uses only the actual installation services: `2600277` (solid cast), `2600278` (metal-ceramic), and `2600279` (zirconia). Core build-ups, old-crown removal, and pontics are excluded.
+- Added separate crown/prosthesis summary counters and filters, and patient cards now say exactly `Коронка установлена` or `Протез установлен`.
+- Changed the follow-up rule so a recorded impression is optional: every consultation without a later crown/prosthesis installation remains in the monitor and becomes a `Позвонить и пригласить` case after the configured wait.
+- Impression recognition now includes A-silicone (`2625651`), alginate (`2625653`), and C-silicone (`2625654`). A recorded impression refines the visible stage but is not required for follow-up.
+- Added a protected MIS synchronization action that reuses the existing `visits` module instead of reading Renovatio or another module's tables directly.
+- The monitor requests only appointment synchronization; it does not re-download the complete finance cache because invoice numbers required for stage recognition are already present in appointment service rows.
+- Dental synchronization passes the configured `doctor_id` to Renovatio for every chunk, preventing the general all-doctor result limit from dropping the prototype doctor's appointments.
+- The configured historical range is automatically split into 30-day chunks because Renovatio limits appointment requests to a maximum 31-day interval.
+- The Renovatio adapter retries once after 1.1 seconds when the API returns its documented per-method rate-limit response.
+- Added editable doctor and wait-period settings.
+
+### Why it changed
+
+Patients who completed consultation or impression taking must remain visible until the next prosthetic stage, so the clinic can contact them before they are lost.
+
+### Database impact
+
+Migration `dental_monitor` version 1 creates `dental_monitor_settings` and `dental_monitor_followups`. It seeds the prototype doctor, service IDs, 14-day consultation wait, 21-day impression wait, and a 365-day analysis period. Migration 2 adds the crown-service ID set. Migration 3 expands recognized impressions to A-silicone, C-silicone, and alginate.
+
+### API basis
+
+The prototype uses fields documented by Renovatio: `getUsers` for the doctor ID, `getAppointments v2` for appointment/patient/doctor/status data, and invoice-linked service data (`invoice_number`; with `getAppointmentServices v2` and `getInvoices v2` available for deeper reconciliation).
+
+### Operational impact
+
+Restart the server after pulling. Grant the required `dental_monitor.*` permissions or use the system administrator. Open `Стоматологический монитор` and click `Обновить из МИС`.
+
+### Validation
+
+Passed `npm run check`, all 38 automated tests, JavaScript syntax checks, and `git diff --check`.
+The rule set was also checked against live Renovatio data for the prototype doctor: 845 appointments were loaded for 2026. The current monitor classifies 34 patients as crown-complete and 40 as removable-prosthesis-complete.
+
 ## 2026-07-19 - Smart Lab Monitor integrated as the Laboratory module
 
 ### What changed
@@ -514,3 +559,22 @@ MAX-бот, invite-коды, отдельные login-страницы и фай
 npm run check
 npm test
 ```
+# 2026-07-26
+
+- Добавлен модуль «Медсёстры»: независимый справочник сотрудников, электронный график процедурного кабинета 2/2 и ручное усиление приходящими медсёстрами.
+- Реализован расчёт зарплаты из смен по 4 000 ₽, четырёх видов манипуляций по 50 ₽ и почасового ассистирования стоматологам.
+- Учтены штатная и приходящая ставки, совмещение с процедурным кабинетом, половинная ставка второго кабинета и 0,2 часа обработки инструментов.
+- Добавлена интеграция с визитами МИС для определения манипуляций и фактического рабочего интервала стоматолога.
+- Вкладка «Стоматологи» переведена из списка в месячный календарь с кликабельными карточками приёмов и назначений ассистентов.
+- В справочнике медсестёр порядок цикла 2/2 переименован в понятные позиции «первая/вторая»; добавлено пояснение и автоматическая перестановка без изменения уже сохранённого графика.
+- Назначение ассистентов на вкладке «Стоматологи» перенесено в окно выбранного дня: все врачи дня и списки медсестёр редактируются вместе.
+- Исправлена изоляция стилей окна назначений: форма теперь всегда открывается поверх календаря, а повторный клик не добавляет формы внизу страницы.
+- Справочник медсестёр получил единое сохранение, интерактивную перестановку цикла 2/2 и явные подсказки о недоступности ротации для приходящих или неактивных сотрудников.
+- В назначении стоматологического ассистента доступны только активные сотрудники справочника.
+- График медсестёр продолжает цикл 2/2 с предыдущего месяца и не создаёт четыре смены подряд на границе месяцев.
+- В дне процедурного кабинета разрешена одна медсестра либо передача смены между двумя с указанием времени; оплата 4 000 ₽ делится пропорционально часам.
+- Передачу смены теперь можно явно добавить и убрать: при одной выбранной медсестре время скрыто и автоматически применяется полная смена 07:00–19:00.
+- В график медсестёр добавлены выходные дни с выбором: смещать цикл 2/2 или сохранить прежние позиции смен; после выбора месяц пересчитывается автоматически.
+- Исправлен разбор времени визитов Renovatio в формате `ДД.ММ.ГГГГ ЧЧ:ММ`; календарь стоматологов снова показывает интервал и вычисленные часы.
+- Полная или половинная ставка стоматологического кабинета определяется автоматически: для одной медсестры первый врач оплачивается полностью, последующие — наполовину; совмещение с процедурным даёт 200/100 ₽ в час.
+- Добавлена вкладка «Сравнение с идеалом»: текущее месячное расписание сопоставляется с оптимальным распределением активных медсестёр, максимизирующим общий фонд зарплаты без изменения визитов и процедурного графика.

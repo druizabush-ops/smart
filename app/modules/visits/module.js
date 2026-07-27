@@ -14,6 +14,11 @@ export const visitsModule = {
     registerRoutes(router, { service });
   },
   publicServices: {
+    syncAppointmentsForPeriod(input, context) {
+      const repository = new VisitsRepository(context.storage);
+      const service = new VisitsService({ storage: context.storage, repository, audit: context.audit, events: context.events, registry: context.registry, platform: context.platform });
+      return service.syncAppointments(input || {}, context);
+    },
     syncForPeriod(input, context) {
       const repository = new VisitsRepository(context.storage);
       const service = new VisitsService({ storage: context.storage, repository, audit: context.audit, events: context.events, registry: context.registry, platform: context.platform });
@@ -28,6 +33,14 @@ export const visitsModule = {
       const repository = new VisitsRepository(context.storage);
       const service = new VisitsService({ storage: context.storage, repository, audit: context.audit, events: context.events, registry: context.registry, platform: context.platform });
       return service.payrollDoctors(input || {}, context);
+    },
+    timelineByDoctor(input, context) {
+      const repository = new VisitsRepository(context.storage);
+      return repository.timelineByDoctor(input || {});
+    },
+    nursingMonthFacts(input, context) {
+      const repository = new VisitsRepository(context.storage);
+      return repository.nursingMonthFacts(input || {});
     }
   },
   registerSubscriptions() {}

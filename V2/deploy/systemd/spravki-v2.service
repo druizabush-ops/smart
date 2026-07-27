@@ -1,0 +1,24 @@
+[Unit]
+Description=SPRAVKI V2 local/server app and MAX bot
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=5min
+StartLimitBurst=5
+OnFailure=spravki-v2-failure-notify@%n.service
+
+[Service]
+Type=simple
+User=spravki
+Group=spravki
+WorkingDirectory=/opt/PROGect/spravki
+EnvironmentFile=/etc/spravki-v2/spravki-v2.env
+ExecStart=/usr/bin/node dist/index.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/spravki-v2
+
+[Install]
+WantedBy=multi-user.target

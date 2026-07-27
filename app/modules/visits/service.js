@@ -37,10 +37,12 @@ export class VisitsService {
 
   async syncAppointments(input, context) {
     const range = parseSyncInput(input);
+    const doctorId = String(input?.doctorId || "").trim();
     const params = {
       date_from: toRenovatioDateTime(range.dateFrom, "00:00"),
       date_to: toRenovatioDateTime(range.dateTo, "23:59"),
-      show_patient_data: "1"
+      show_patient_data: "1",
+      ...(doctorId ? { doctor_id: doctorId } : {})
     };
     const [data, v2Data] = await Promise.all([
       this.callRenovatio("getAppointments", params),

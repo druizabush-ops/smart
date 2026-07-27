@@ -1,0 +1,232 @@
+﻿<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SPRAVKI V2 - Ресепшен</title>
+    <link rel="stylesheet" href="assets/reception.css" />
+  </head>
+  <body>
+    <section class="login-screen" id="loginScreen" hidden>
+      <div class="login-card">
+        <div class="panel-heading">
+          <p class="eyebrow">Локальный клиент</p>
+          <h1>Вход в ресепшен</h1>
+          <p>Введите индивидуальный код доступа пользователя.</p>
+        </div>
+
+        <form class="login-form" id="loginForm">
+          <label>
+            <span>Код доступа</span>
+            <input name="accessCode" type="password" autocomplete="current-password" placeholder="Введите ваш код" required />
+          </label>
+          <label class="check-row">
+            <input type="checkbox" name="remember" />
+            <span>Сохранить для быстрого входа на этом компьютере</span>
+          </label>
+          <button type="submit">Войти</button>
+        </form>
+
+        <div class="quick-login">
+          <h2>Быстрый вход</h2>
+          <div class="quick-login-list" id="quickLoginList"></div>
+        </div>
+      </div>
+    </section>
+
+    <main class="shell" id="appShell" hidden>
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">Локальный клиент</p>
+          <h1>Ресепшен</h1>
+        </div>
+        <div class="top-actions">
+          <div class="user-pill" id="currentUserPill"></div>
+          <a class="install-link" href="download/local-reception-installer.ps1" download>Установить клиент</a>
+          <button type="button" class="secondary" id="settingsButton">Настройки</button>
+          <button type="button" class="secondary" id="logoutButton">Выйти</button>
+          <div class="intermediate-status" id="intermediateStatus">Промежуточные: 0</div>
+          <button type="button" class="help-button" data-intermediate-help title="Как загрузить промежуточные документы">?</button>
+          <div class="sync-pill" id="syncStatus">Проверка сервера...</div>
+        </div>
+      </header>
+
+      <section class="layout">
+        <section class="panel list-panel">
+          <div class="panel-heading">
+            <h2>Работа ресепшена</h2>
+            <p>Новая заявка, список заявок и кассовые расчеты.</p>
+          </div>
+          <div class="workspace-tabs">
+            <button class="active" type="button" data-workspace-tab="new-request">Новая заявка</button>
+            <button type="button" data-workspace-tab="requests">Заявки</button>
+            <button type="button" data-workspace-tab="cash">Расчеты</button>
+          </div>
+          <section data-workspace-panel="new-request">
+            <form class="request-form" id="requestForm">
+              <div class="panel-heading">
+                <h2>Новая заявка</h2>
+                <p>Выберите услугу, заполните поля и приложите нужные документы.</p>
+              </div>
+              <div class="edit-mode-banner" id="editModeBanner" hidden>
+                <strong id="editModeTitle">Редактирование заявки</strong>
+                <span>Для сохранения изменений понадобится пароль редактирования.</span>
+              </div>
+
+              <label>
+                <span>Услуга</span>
+                <select name="serviceId" required>
+                  <option value="">Выберите услугу</option>
+                </select>
+              </label>
+
+              <label>
+                <span>Клиника</span>
+                <select name="clinicId" required>
+                  <option value="">Сначала выберите услугу</option>
+                </select>
+              </label>
+
+              <div class="row">
+                <label>
+                  <span>ФИО пациента</span>
+                  <input name="patientName" autocomplete="off" placeholder="Иванов Иван Иванович" required />
+                </label>
+
+                <label>
+                  <span>Телефон</span>
+                  <input name="patientPhone" autocomplete="off" placeholder="+7 900 000-00-00" required />
+                </label>
+              </div>
+
+              <label class="check-row payment-check">
+                <input type="checkbox" name="clientPaid" />
+                <span>Клиент оплатил</span>
+              </label>
+
+              <div id="serviceFields" class="dynamic-section"></div>
+              <div class="intermediate-toolbar">
+                <div>
+                  <strong>Промежуточные документы</strong>
+                  <p>Файлы, отправленные ресепшеном через MAX, можно выбрать ниже у нужного документа.</p>
+                </div>
+                <div class="toolbar-actions">
+                  <button type="button" class="secondary" id="refreshIntermediateButton">Обновить папку</button>
+                  <button type="button" class="help-button" data-intermediate-help title="Как загрузить промежуточные документы">?</button>
+                </div>
+              </div>
+              <div id="documentFields" class="dynamic-section"></div>
+
+              <label>
+                <span>Комментарий</span>
+                <textarea name="comment" rows="4" placeholder="Дополнительные детали"></textarea>
+              </label>
+
+              <div class="actions">
+                <button type="submit" id="requestSubmitButton">Сохранить заявку</button>
+                <button type="button" class="secondary" id="syncButton">Синхронизировать</button>
+                <button type="button" class="secondary" id="cancelEditButton" hidden>Отменить редактирование</button>
+              </div>
+            </form>
+          </section>
+          <section data-workspace-panel="requests" hidden>
+            <div class="filters">
+              <button class="active" type="button" data-status="all">Все</button>
+              <button type="button" data-status="ready">Готовые</button>
+            </div>
+            <div class="request-list" id="requestList"></div>
+          </section>
+          <section data-workspace-panel="cash" hidden>
+            <div class="cash-summary" id="cashSummary"></div>
+            <form class="cash-form" id="cashCollectionForm">
+              <h3>Отдано в инкассацию</h3>
+              <div class="row">
+                <label>
+                  <span>Дата</span>
+                  <input name="occurredAt" type="datetime-local" required />
+                </label>
+                <label>
+                  <span>Сумма</span>
+                  <input name="amount" type="number" min="1" step="1" required />
+                </label>
+              </div>
+              <label>
+                <span>Комментарий</span>
+                <input name="comment" placeholder="Например: вечерняя инкассация" />
+              </label>
+              <button type="submit">Добавить расход</button>
+            </form>
+            <div class="cash-table" id="cashTable"></div>
+          </section>
+        </section>
+      </section>
+    </main>
+
+    <div class="settings-overlay" id="settingsOverlay" hidden>
+      <section class="settings-modal">
+        <header class="settings-header">
+          <div>
+            <p class="eyebrow">Системный администратор</p>
+            <h2>Настройки</h2>
+          </div>
+          <button type="button" class="secondary" id="settingsCloseButton">Закрыть</button>
+        </header>
+
+        <form class="settings-login" id="settingsLoginForm">
+          <label>
+            <span>Пароль</span>
+            <input name="password" type="password" autocomplete="current-password" required />
+          </label>
+          <button type="submit">Открыть настройки</button>
+        </form>
+
+        <section class="settings-content" id="settingsContent" hidden>
+          <nav class="settings-tabs">
+            <button type="button" class="active" data-settings-tab="clinics">Клиники</button>
+            <button type="button" data-settings-tab="services">Услуги</button>
+            <button type="button" data-settings-tab="users">Пользователи</button>
+            <button type="button" data-settings-tab="finance">Финансы</button>
+          </nav>
+
+          <div class="settings-grid" data-settings-panel="clinics"></div>
+          <div class="settings-grid" data-settings-panel="services" hidden></div>
+          <div class="settings-grid" data-settings-panel="users" hidden></div>
+          <div class="settings-grid finance-grid" data-settings-panel="finance" hidden></div>
+        </section>
+      </section>
+    </div>
+
+    <div class="document-viewer" id="documentViewer" hidden>
+      <button type="button" class="document-viewer-close" id="documentViewerClose">Закрыть</button>
+      <button type="button" class="document-viewer-rotate" id="documentViewerRotate" hidden>Повернуть</button>
+      <figure>
+        <img id="documentViewerImage" alt="" />
+        <figcaption id="documentViewerCaption"></figcaption>
+      </figure>
+    </div>
+
+    <div class="help-overlay" id="intermediateHelpOverlay" hidden>
+      <section class="help-modal">
+        <header class="help-header">
+          <div>
+            <p class="eyebrow">Промежуточные документы</p>
+            <h2>Как загрузить фото с телефона</h2>
+          </div>
+          <button type="button" class="secondary" id="intermediateHelpClose">Закрыть</button>
+        </header>
+        <ol class="help-steps">
+          <li>Сфотографируйте документы пациента на телефон.</li>
+          <li>Откройте MAX-бота и нажмите «Главная».</li>
+          <li>Выберите В«Загрузить документы на сервер».</li>
+          <li>Выберите услугу.</li>
+          <li>Отправляйте фото в том порядке, который предлагает бот для документов этой услуги.</li>
+          <li>Вернитесь в локальный ресепшен и нажмите «Обновить папку».</li>
+          <li>После обновления файлы можно выбрать в заявке у нужных документов. Они уже переименованы по тому документу, к которому загружались.</li>
+        </ol>
+      </section>
+    </div>
+
+    <script src="assets/reception.js" type="module"></script>
+  </body>
+</html>
+

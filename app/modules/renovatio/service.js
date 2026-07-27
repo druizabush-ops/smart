@@ -52,6 +52,10 @@ export class RenovatioService {
     try { payload = await response.json(); } catch { throw conflict("Renovatio вернула ответ не в формате JSON."); }
     if (Number(payload?.error) !== 0) {
       const description = payload?.data?.desc || payload?.desc || "неизвестная ошибка API";
+      if (/rate limit/i.test(String(description)) && !options.rateLimitRetried) {
+        await wait(1100);
+        return this.request(method, params, { ...options, rateLimitRetried: true });
+      }
       throw conflict(`Renovatio: ${String(description).slice(0, 300)}.`);
     }
     return payload?.data;
@@ -111,3 +115,4 @@ function normalizeUser(item) {
 function array(value) { return Array.isArray(value) ? value.map(String) : value ? [String(value)] : []; }
 function nullable(value) { const clean = String(value ?? "").trim(); return clean || null; }
 function flag(value) { return value === true || value === 1 || value === "1" ? 1 : 0; }
+function wait(milliseconds) { return new Promise((resolve) => setTimeout(resolve, milliseconds)); }

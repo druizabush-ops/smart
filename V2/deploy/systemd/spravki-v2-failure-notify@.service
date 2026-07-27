@@ -1,0 +1,9 @@
+[Unit]
+Description=Notify admin when %i fails
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/spravki-v2/spravki-v2.env
+ExecStart=/opt/PROGect/spravki/deploy/scripts/spravki-v2-failure-notify.sh %i

@@ -1,0 +1,69 @@
+﻿<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SPRAVKI V2 - Клиника</title>
+    <link rel="stylesheet" href="assets/clinic.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">Онлайн кабинет</p>
+          <h1 id="clinicTitle">Клиника</h1>
+        </div>
+        <div class="top-actions">
+          <button type="button" class="secondary" id="refreshButton" hidden>Обновить</button>
+          <button type="button" class="secondary" id="logoutButton" hidden>Выйти</button>
+          <div class="sync-pill" id="clinicStatus">Введите код клиники</div>
+        </div>
+      </header>
+
+      <section class="panel login-panel" id="loginPanel">
+        <div class="panel-heading">
+          <h2>Вход оператора клиники</h2>
+          <p>Введите код доступа, который выдал администратор.</p>
+        </div>
+        <form id="clinicLoginForm">
+          <label>
+            <span>Код доступа</span>
+            <input name="code" autocomplete="off" required />
+          </label>
+          <label class="check-row">
+            <input type="checkbox" name="remember" />
+            <span>Сохранить для быстрого входа на этом компьютере</span>
+          </label>
+          <button type="submit">Открыть кабинет</button>
+        </form>
+        <div class="quick-login">
+          <h2>Быстрый вход</h2>
+          <div class="quick-login-list" id="quickLoginList"></div>
+        </div>
+      </section>
+
+      <section class="panel list-panel" id="clinicWorkspace" hidden>
+        <div class="panel-heading">
+          <h2>Заявки</h2>
+          <p>Здесь отображаются только заявки вашей клиники.</p>
+        </div>
+        <div class="filters">
+          <button class="active" type="button" data-status="all">Все</button>
+          <button type="button" data-status="ready">Готовые</button>
+        </div>
+        <div class="request-list" id="requestList"></div>
+      </section>
+    </main>
+
+    <div class="document-viewer" id="documentViewer" hidden>
+      <button type="button" class="document-viewer-close" id="documentViewerClose">Закрыть</button>
+      <figure>
+        <img id="documentViewerImage" alt="" />
+        <figcaption id="documentViewerCaption"></figcaption>
+      </figure>
+    </div>
+
+    <script src="assets/clinic.js" type="module"></script>
+  </body>
+</html>
+

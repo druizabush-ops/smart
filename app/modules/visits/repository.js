@@ -79,6 +79,20 @@ export class VisitsRepository {
     };
   }
 
+  timelineByDoctor({ doctorId, dateFrom, dateTo }) {
+    return this.storage.prepare(`SELECT external_appointment_id AS appointmentId, visit_date AS visitDate,
+      time_start_raw AS timeStart, doctor_id AS doctorId, doctor_name AS doctorName,
+      patient_id AS patientId, patient_number AS patientNumber, patient_name AS patientName,
+      patient_phone AS patientPhone, status, status_id AS statusId, services_json AS servicesJson
+      FROM visits_appointments
+      WHERE doctor_id = ? AND visit_date >= ? AND visit_date <= ?
+        AND status <> 'refused' AND COALESCE(status_id, 0) <> 5
+        AND (status = 'completed' OR status_id = 4)
+      ORDER BY visit_date, time_start_raw, external_appointment_id`)
+      .all(doctorId, dateFrom, dateTo)
+      .map((row) => ({ ...row, services: safeArray(row.servicesJson), servicesJson: undefined }));
+  }
+
   appointmentsForPayroll(month, authorIds, doctorIdsInput = []) {
     const ids = [...new Set(authorIds.map(String).map((id) => id.trim()).filter(Boolean))];
     if (!ids.length) return [];
@@ -98,6 +112,40 @@ export class VisitsRepository {
       FROM visits_appointments
       WHERE visit_date >= ? AND visit_date < ? AND doctor_id != ''
       GROUP BY doctor_id, doctor_name ORDER BY label, id`).all(`${month}-01`, nextMonth(month));
+  }
+
+  nursingMonthFacts({ month, dentistNames = [] }) {
+    const rows = this.storage.prepare(`SELECT visit_date AS visitDate, doctor_id AS doctorId, doctor_name AS doctorName,
+      time_start_raw AS timeStart, time_end_raw AS timeEnd, services_json AS servicesJson
+      FROM visits_appointments WHERE visit_date >= ? AND visit_date < ?
+        AND status <> 'refused' AND COALESCE(status_id, 0) <> 5
+      ORDER BY visit_date, doctor_id, time_start_raw`).all(`${month}-01`, nextMonth(month));
+    const needles = dentistNames.map((v) => normalize(v)).filter(Boolean);
+    const doctorMap = new Map();
+    const manipulationMap = new Map();
+    for (const row of rows) {
+      const services = safeArray(row.servicesJson);
+      const counts = manipulationCounts(services);
+      if (Object.values(counts).some(Boolean)) {
+        const day = manipulationMap.get(row.visitDate) || { date: row.visitDate, im: 0, iv: 0, drip: 0, sc: 0 };
+        for (const key of Object.keys(counts)) day[key] += counts[key];
+        manipulationMap.set(row.visitDate, day);
+      }
+      if (!needles.some((needle) => normalize(row.doctorName).includes(needle))) continue;
+      const key = `${row.visitDate}:${row.doctorId}`;
+      const item = doctorMap.get(key) || { date: row.visitDate, doctorId: row.doctorId, doctorName: row.doctorName, starts: [], ends: [], visits: 0 };
+      const start = minutes(row.timeStart), end = minutes(row.timeEnd);
+      if (start !== null) item.starts.push(start);
+      if (end !== null) item.ends.push(end);
+      item.visits += 1; doctorMap.set(key, item);
+    }
+    const doctorDays = [...doctorMap.values()].map((item) => {
+      const start = item.starts.length ? Math.min(...item.starts) : null;
+      const end = item.ends.length ? Math.max(...item.ends) : null;
+      return { date:item.date,doctorId:item.doctorId,doctorName:item.doctorName,visits:item.visits,
+        start:clock(start),end:clock(end),hours:start!==null&&end!==null&&end>=start?Math.round(((end-start)/60)*100)/100:0 };
+    }).sort((a,b) => a.date.localeCompare(b.date) || String(a.start || "99:99").localeCompare(String(b.start || "99:99")) || a.doctorName.localeCompare(b.doctorName, "ru"));
+    return { doctorDays, manipulations: [...manipulationMap.values()] };
   }
 }
 
@@ -182,6 +230,37 @@ function publicVisit(row) {
     patientData: parseJson(row.patientDataJson, []), raw: parseJson(row.rawJson, {}), rawV2: parseJson(row.rawV2Json, {}),
     servicesJson: undefined, patientDataJson: undefined, rawJson: undefined, rawV2Json: undefined };
 }
+
+function safeArray(value) {
+  try {
+    const parsed = JSON.parse(value || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function manipulationCounts(services) {
+  const result = { im:0, iv:0, drip:0, sc:0 };
+  for (const service of services) {
+    if (!String(service?.invoice_number || service?.invoiceNumber || "").trim()) continue;
+    const text = normalize([service?.title,service?.name,service?.service,service?.description].filter(Boolean).join(" "));
+    const quantity = Math.max(1, Number(service?.quantity || service?.count || service?.amount || 1) || 1);
+    if (/(в\/м|внутримышеч)/.test(text)) result.im += quantity;
+    else if (/(капельниц|инфуз)/.test(text)) result.drip += quantity;
+    else if (/(подкож)/.test(text)) result.sc += quantity;
+    else if (/(в\/в|внутривенн)/.test(text)) result.iv += quantity;
+  }
+  return result;
+}
+function normalize(value) { return String(value || "").toLocaleLowerCase("ru-RU").replace(/ё/g,"е").replace(/\s+/g," ").trim(); }
+export function minutes(value) {
+  const match=String(value||"").match(/(?:T|\s|^)(\d{1,2}):(\d{2})/);
+  if(!match)return null;
+  const hours=Number(match[1]),minutes=Number(match[2]);
+  return hours>=0&&hours<=23&&minutes>=0&&minutes<=59?hours*60+minutes:null;
+}
+function clock(value) { return value===null?null:`${String(Math.floor(value/60)).padStart(2,"0")}:${String(value%60).padStart(2,"0")}`; }
 
 function parseJson(value, fallback) { try { return JSON.parse(value); } catch { return fallback; } }
 function nextMonth(month) {
