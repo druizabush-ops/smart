@@ -12,7 +12,7 @@ function loadStyles() {
 
 export async function mount(ctx) {
   loadStyles();
-  state = { ctx, month: monthFromUrl() };
+  state = { ctx, month: monthFromUrl(), payrollTab: "all" };
   await refresh();
   return () => { state = null; };
 }
@@ -85,9 +85,131 @@ function doctorCheckboxes(doctors = [], selectedIds = []) {
   return `<div class="doctor-check-list">${doctors.map((doctor) => `<label><input name="financeDoctorIds" type="checkbox" value="${escapeValue(doctor.id)}" ${selected.has(String(doctor.id)) ? "checked" : ""}><span>${escapeValue(doctor.label || doctor.id)} <small>${formatNumber(doctor.count)} визитов</small></span></label>`).join("")}</div>`;
 }
 
+function payrollShell(data, ctx) {
+  return `<section class="section payroll-shell"><header><h2>Расчет ЗП</h2><div class="payroll-header-actions"><span>${data.payroll.rows.length}</span><button id="syncPayrollMis" class="secondary" type="button" ${ctx.can("administrators.payroll") ? "" : "disabled"}>Обновить из МИС</button></div></header>
+    <div class="settings-tabs payroll-subtabs" role="tablist">
+      ${payrollTabButton("settings", "Настройка расчета")}
+      ${payrollTabButton("dialogs", "Сообщения")}
+      ${payrollTabButton("visits", "Визиты")}
+      ${payrollTabButton("finance", "Финансы")}
+      ${payrollTabButton("all", "Вся информация")}
+    </div>
+    <div id="payrollPanel">${payrollPanel()}</div>
+  </section>`;
+}
+
+function payrollTabButton(tab, label) {
+  return `<button class="${state.payrollTab === tab ? "active" : ""}" data-payroll-tab="${tab}" type="button">${escapeValue(label)}</button>`;
+}
+
+function payrollPanel() {
+  if (state.payrollTab === "settings") return payrollSettingsPanel();
+  if (state.payrollTab === "dialogs") return payrollFocusedTable("dialogs");
+  if (state.payrollTab === "visits") return payrollFocusedTable("visits");
+  if (state.payrollTab === "finance") return payrollFocusedTable("finance");
+  return payrollAllTable();
+}
+
+function payrollSettingsPanel() {
+  const { data, ctx } = state;
+  return `<form id="payrollSettingsForm" class="stack-form payroll-settings-form payroll-settings-wide">
+    <fieldset><legend>Окладная часть</legend>
+      <label>Полная смена, ₽<input name="fullShiftRate" type="number" min="0" step="1" value="${data.settings.fullShiftRate}"></label>
+      <label>Половина смены, ₽<input name="halfShiftRate" type="number" min="0" step="1" value="${data.settings.halfShiftRate}"></label>
+    </fieldset>
+    <fieldset><legend>Сообщения</legend>${awardScaleInputs("dialogAwards", data.settings.dialogAwards)}</fieldset>
+    <fieldset><legend>Визиты</legend>
+      <label>Общий план оплаченных визитов<input name="clinicVisitPlan" type="number" min="1" step="1" value="${data.settings.clinicVisitPlan}"></label>
+      ${awardScaleInputs("visitAwards", data.settings.visitAwards)}
+    </fieldset>
+    <fieldset><legend>Финансы</legend>
+      <label>Общий финансовый план, ₽<input name="clinicLabRevenuePlan" type="number" min="1" step="100" value="${data.settings.clinicLabRevenuePlan}"></label>
+      <label>Что учитывать<select name="financeScope"><option value="all" ${data.settings.financeScope === "all" ? "selected" : ""}>Вся клиника</option><option value="doctors" ${data.settings.financeScope === "doctors" ? "selected" : ""}>Только выбранные врачи</option></select></label>
+      <div class="doctor-picker">${doctorCheckboxes(data.payrollDoctors || [], data.settings.financeDoctorIds || [])}</div>
+      ${awardScaleInputs("financeAwards", data.settings.financeAwards)}
+    </fieldset>
+    <fieldset><legend>Премия</legend>
+      <label>За выполнение сообщений, визитов и финансов, ₽<input name="bonusAward" type="number" min="0" step="100" value="${data.settings.bonusAward}"></label>
+    </fieldset>
+    <button type="submit" ${ctx.can("administrators.payroll") ? "" : "disabled"}>Сохранить настройки расчета</button>
+  </form>`;
+}
+
+function payrollFocusedTable(kind) {
+  const headersByKind = {
+    dialogs: ["Администратор", "Сообщения", "Доля", "Начисление", ""],
+    visits: ["Администратор", "Визиты", "Доля", "МИС", "Начисление", ""],
+    finance: ["Администратор", "Финансы", "Доля", "МИС", "Начисление", ""]
+  };
+  const totals = payrollActualTotals();
+  return `<div class="table-wrap"><table class="admin-payroll-table focused-payroll-table"><thead><tr>${headersByKind[kind].map((item) => `<th>${escapeValue(item)}</th>`).join("")}</tr></thead>
+    <tbody>${state.data.payroll.rows.map((row) => payrollFocusedRow(row, kind, totals)).join("")}</tbody></table></div>`;
+}
+
+function payrollFocusedRow(row, kind, totals) {
+  const fact = payrollFact(row.staffId);
+  if (kind === "dialogs") return `<tr><td>${adminCell(row)}</td><td>${money(row.dialogAward)}<small>${formatPercent(row.dialogPercent)} выполнения<br>${formatNumber(row.correctDialogs)} из ${formatNumber(row.checkedDialogs)} диалогов</small></td><td>${contributionBlock(row.correctDialogs, totals.correctDialogs, "от зачтенных диалогов")}</td><td>${money(row.dialogAward)}</td><td>${editKpiButton(row.staffId)}</td></tr>`;
+  if (kind === "visits") return `<tr><td>${adminCell(row)}</td><td>${money(row.visitAward)}<small>${formatNumber(row.paidVisits)} / ${formatNumber(row.personalVisitPlan)} нужно<br>${formatPercent(row.visitPercent)} личного плана</small></td><td>${contributionBlock(row.paidVisits, totals.paidVisits, "от оплаченных визитов")}${contributionBlock(row.personalVisitPlan, state.data.settings.clinicVisitPlan, "от общего плана")}</td><td>${misVisitCell(fact)}</td><td>${money(row.visitAward)}</td><td>${editKpiButton(row.staffId)}</td></tr>`;
+  return `<tr><td>${adminCell(row)}</td><td>${money(row.labAward)}<small>${money(row.labRevenue)} / ${money(row.personalLabPlan)} нужно<br>${formatPercent(row.labPercent)} личного плана</small></td><td>${contributionBlock(row.labRevenue, totals.labRevenue, "от финансового факта")}${contributionBlock(row.personalLabPlan, state.data.settings.clinicLabRevenuePlan, "от общего плана")}</td><td>${misFinanceCell(fact)}</td><td>${money(row.labAward)}</td><td>${editKpiButton(row.staffId)}</td></tr>`;
+}
+
+function payrollAllTable() {
+  return `<div class="table-wrap"><table class="admin-payroll-table"><thead><tr><th>Администратор</th><th>Смены</th><th>Сообщения</th><th>Визиты</th><th>Финансы</th><th>Премия</th><th>Итого</th><th></th></tr></thead>
+    <tbody>${state.data.payroll.rows.map((row) => {
+      const fact = payrollFact(row.staffId);
+      return `<tr><td>${adminCell(row)}</td><td>${money(row.shiftPay)}<small>${row.fullShifts} полн. / ${row.halfShifts} кор.<br>${money(state.data.settings.fullShiftRate)} / ${money(state.data.settings.halfShiftRate)}</small></td><td>${money(row.dialogAward)}<small>${formatPercent(row.dialogPercent)}<br>${formatNumber(row.correctDialogs)} из ${formatNumber(row.checkedDialogs)} диалогов</small></td><td>${money(row.visitAward)}<small>${formatNumber(row.paidVisits)} / ${formatNumber(row.personalVisitPlan)} нужно${fact ? `<br>МИС: ${formatNumber(fact.totalVisits)} всего · ${formatNumber(fact.completedVisits)} заверш. · ${formatNumber(fact.paidVisits)} оплач.` : ""}</small></td><td>${money(row.labAward)}<small>${money(row.labRevenue)} / ${money(row.personalLabPlan)} нужно${fact ? `<br>МИС оплачено: ${moneyMinor(fact.paidMinor)}` : ""}</small></td><td>${money(row.bonusAward)}</td><td><strong>${money(row.total)}</strong><small>${row.kpiSource === "mis" ? "расчет от МИС" : "ручные KPI"}</small></td><td>${editKpiButton(row.staffId)}</td></tr>`;
+    }).join("")}</tbody></table></div>`;
+}
+
+function adminCell(row) {
+  return `<strong>${escapeValue(row.displayName)}</strong><small>${formatNumber(row.conditionalShifts)} усл. смен · ${row.kpiSource === "mis" ? "МИС" : "ручные KPI"}</small>`;
+}
+
+function editKpiButton(staffId) {
+  return `<button class="icon-button" data-kpi="${staffId}" title="Редактировать KPI" aria-label="Редактировать KPI" type="button">✎</button>`;
+}
+
+function contributionBlock(actual, total, label) {
+  const percentValue = percentOf(actual, total);
+  return `<div class="contribution-block"><div><strong>${formatNumber(actual)}</strong><span>${formatPercent(percentValue)}</span></div><small>${escapeValue(label)}</small><i style="width:${Math.max(0, Math.min(100, percentValue))}%"></i></div>`;
+}
+
+function misVisitCell(fact) {
+  if (!fact?.authorId) return "<small>нет привязки МИС</small>";
+  return `<small>${formatNumber(fact.totalVisits)} всего<br>${formatNumber(fact.completedVisits)} завершено<br>${formatNumber(fact.paidVisits)} оплачено</small>`;
+}
+
+function misFinanceCell(fact) {
+  if (!fact?.authorId) return "<small>нет привязки МИС</small>";
+  return `<small>${moneyMinor(fact.billedMinor)} начислено<br>${moneyMinor(fact.paidMinor)} оплачено<br>${moneyMinor(fact.debtMinor)} долг</small>`;
+}
+
+function payrollFact(staffId) {
+  return (state.data.payrollFacts || []).find((item) => Number(item.staffId) === Number(staffId)) || null;
+}
+
+function payrollActualTotals() {
+  return state.data.payroll.rows.reduce((totals, row) => ({
+    paidVisits: totals.paidVisits + Number(row.paidVisits || 0),
+    labRevenue: totals.labRevenue + Number(row.labRevenue || 0),
+    checkedDialogs: totals.checkedDialogs + Number(row.checkedDialogs || 0),
+    correctDialogs: totals.correctDialogs + Number(row.correctDialogs || 0)
+  }), { paidVisits: 0, labRevenue: 0, checkedDialogs: 0, correctDialogs: 0 });
+}
+
 function renderPayroll(body) {
   const { data, ctx } = state;
   const factsByStaff = new Map((data.payrollFacts || []).map((item) => [Number(item.staffId), item]));
+  state.payrollTab ||= "all";
+  body.innerHTML = payrollShell(data, ctx);
+  document.querySelectorAll("[data-payroll-tab]").forEach((button) => button.addEventListener("click", () => {
+    state.payrollTab = button.dataset.payrollTab;
+    renderPayroll(body);
+  }));
+  document.querySelector("#payrollSettingsForm")?.addEventListener("submit", savePayrollSettings);
+  document.querySelectorAll("[data-kpi]").forEach((button) => button.addEventListener("click", () => openKpiEditor(Number(button.dataset.kpi))));
+  document.querySelector("#syncPayrollMis")?.addEventListener("click", syncPayrollMis);
+  return;
   body.innerHTML = `<div class="admin-grid">
     <section class="section compact payroll-settings-section"><header><h2>Настройка расчета</h2></header>
       <form id="payrollSettingsForm" class="stack-form payroll-settings-form">
@@ -428,6 +550,12 @@ function formatNumber(value) {
 
 function formatPercent(value) {
   return `${formatNumber(value)}%`;
+}
+
+function percentOf(actual, total) {
+  const denominator = Number(total || 0);
+  if (!denominator) return 0;
+  return (Number(actual || 0) / denominator) * 100;
 }
 
 function escapeValue(value) {
