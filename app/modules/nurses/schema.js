@@ -16,7 +16,7 @@ export function staff(input) {
   if (!/^#[0-9a-f]{6}$/.test(scheduleColor)) throw validationError("Выберите корректный цвет.");
   const rotationOrder = input.rotationOrder === "" || input.rotationOrder == null ? null : Number(input.rotationOrder);
   if (rotationOrder !== null && (!Number.isInteger(rotationOrder) || rotationOrder < 1 || rotationOrder > 2)) throw validationError("В цикле 2/2 можно выбрать только первую или вторую медсестру.");
-  return { displayName, employmentType, scheduleColor, rotationOrder: employmentType === "staff" ? rotationOrder : null, isActive: input.isActive === false ? 0 : 1 };
+  return { displayName, employmentType, scheduleColor, rotationOrder, isActive: input.isActive === false ? 0 : 1 };
 }
 export function staffBatch(input) {
   const items = Array.isArray(input.staff) ? input.staff : [];
@@ -56,8 +56,10 @@ export function assignment(input) {
   const doctorId = String(input.doctorId || "").trim();
   if (!doctorId || doctorId.length > 120) throw validationError("Выберите стоматолога.");
   const manualHours = input.manualHours === "" || input.manualHours == null ? null : number(input.manualHours, "Часы", 24);
+  const payMode = String(input.payMode || "hourly");
+  if (!["hourly", "fixed"].includes(payMode)) throw validationError("Выберите корректный способ оплаты стоматологического дня.");
   return { date: date(input.date), doctorId, doctorName: String(input.doctorName || "").trim().slice(0, 200), staffId: id(input.staffId),
-    cabinetOrder: Number(input.cabinetOrder) === 2 ? 2 : 1, manualHours, note: String(input.note || "").trim().slice(0, 500) };
+    cabinetOrder: Number(input.cabinetOrder) === 2 ? 2 : 1, manualHours, payMode, note: String(input.note || "").trim().slice(0, 500) };
 }
 export function settings(input) {
   const names = (Array.isArray(input.dentistNames) ? input.dentistNames : String(input.dentistNames || "").split("\n")).map(String).map((v) => v.trim()).filter(Boolean);
@@ -67,7 +69,10 @@ export function settings(input) {
     assistantStaffRate: number(input.assistantStaffRate, "Ставка штатной медсестры"),
     assistantVisitingRate: number(input.assistantVisitingRate, "Ставка приходящей медсестры"),
     assistantProcedureRate: number(input.assistantProcedureRate, "Ставка при совмещении"),
+    assistantProcedureOverlapEnabled: input.assistantProcedureOverlapEnabled === undefined || input.assistantProcedureOverlapEnabled === true || input.assistantProcedureOverlapEnabled === "on" || input.assistantProcedureOverlapEnabled === 1 || input.assistantProcedureOverlapEnabled === "1" ? 1 : 0,
     instrumentHours: number(input.instrumentHours, "Обработка инструментов", 4),
+    assistantFixedDayEnabled: input.assistantFixedDayEnabled === true || input.assistantFixedDayEnabled === "on" || input.assistantFixedDayEnabled === 1 || input.assistantFixedDayEnabled === "1" ? 1 : 0,
+    assistantFixedDayRate: number(input.assistantFixedDayRate, "Фикса за стоматологический день"),
     manipulationRates: { im: number(input.manipulationRates?.im, "В/м инъекция"), iv: number(input.manipulationRates?.iv, "В/в инъекция"),
       drip: number(input.manipulationRates?.drip, "В/в капельница"), sc: number(input.manipulationRates?.sc, "Подкожная инъекция") },
     dentistNames: names

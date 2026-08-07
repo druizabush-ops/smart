@@ -80,8 +80,8 @@ export function parseAutofillSettings(input) {
     throw validationError("Количество полных смен подряд должно быть от 1 до 7.");
   }
   const halfShiftWeekdays = [...new Set((Array.isArray(input.halfShiftWeekdays) ? input.halfShiftWeekdays : []).map(Number))].sort((a, b) => a - b);
-  if (!halfShiftWeekdays.length || halfShiftWeekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) {
-    throw validationError("Выберите хотя бы один день недели для коротких смен.");
+  if (halfShiftWeekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) {
+    throw validationError("Дни недели для коротких смен указаны неверно.");
   }
   const staffOrder = (Array.isArray(input.staffOrder) ? input.staffOrder : []).map(Number);
   if (staffOrder.some((id) => !Number.isInteger(id) || id <= 0) || new Set(staffOrder).size !== staffOrder.length) {

@@ -23,7 +23,7 @@ test("empty storage migrates and health endpoint responds", async (t) => {
   const response = await fetch(`${baseUrl}/api/health`);
   assert.equal(response.status, 200);
   assert.equal((await response.json()).status, "ok");
-  assert.equal(app.context.storage.prepare("SELECT COUNT(*) AS count FROM platform_migrations").get().count, 19);
+  assert.equal(app.context.storage.prepare("SELECT COUNT(*) AS count FROM platform_migrations").get().count, 21);
   const user = app.context.storage.prepare("SELECT password_hash FROM platform_users WHERE username = 'админ'").get();
   assert.equal(user.password_hash.includes("админ"), false);
 });
@@ -194,6 +194,69 @@ test("administrator schedule autofill continues 2/2 rotation and respects holida
   assert.equal(savedSettings.fullShiftRunDays, 3);
   assert.deepEqual(savedSettings.halfShiftWeekdays, [2, 4]);
   assert.deepEqual(savedSettings.staffOrder, staff.map((item) => item.id).reverse());
+
+  const fullShiftsOnlySettings = await fetch(`${baseUrl}/api/modules/administrators/schedule/autofill-settings`, { method: "PUT", headers,
+    body: JSON.stringify({ fullShiftRunDays: 2, halfShiftWeekdays: [], staffOrder: staff.map((item) => item.id) }) });
+  assert.equal(fullShiftsOnlySettings.status, 200);
+  const fullShiftsOnly = await fetch(`${baseUrl}/api/modules/administrators/schedule/autofill`, { method: "POST", headers,
+    body: JSON.stringify({ month: "2027-03", holidays: [] }) });
+  assert.equal(fullShiftsOnly.status, 200);
+  const shortShiftCount = app.context.storage.prepare(`SELECT COUNT(*) AS count FROM admin_schedule_shifts
+    WHERE work_date BETWEEN '2027-03-01' AND '2027-03-31' AND shift_type = 'half'`).get().count;
+  assert.equal(shortShiftCount, 0);
+});
+
+test("fixed dental day survives disabling the transition setting", async (t) => {
+  const { app, baseUrl } = await startTestApp(t);
+  const login = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "админ", password: "админ" }) });
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  const session = await login.json();
+  const headers = { cookie, "content-type": "application/json", "x-csrf-token": session.csrfToken };
+  const created = await fetch(`${baseUrl}/api/modules/nurses/staff`, { method: "POST", headers, body: JSON.stringify({
+    displayName: "Медсестра переходного месяца", employmentType: "staff", scheduleColor: "#336699", rotationOrder: "", isActive: true
+  }) });
+  assert.equal(created.status, 200);
+  const staffId = Number((await created.json()).id);
+  const settingsPayload = { procedureShiftRate: 4000, assistantStaffRate: 400, assistantVisitingRate: 300, assistantProcedureRate: 200, assistantProcedureOverlapEnabled: true,
+    instrumentHours: 0.2, assistantFixedDayRate: 1500, manipulationRates: { im: 50, iv: 50, drip: 50, sc: 50 }, dentistNames: ["Тестов"] };
+  const enabled = await fetch(`${baseUrl}/api/modules/nurses/settings`, { method: "PUT", headers, body: JSON.stringify({ ...settingsPayload, assistantFixedDayEnabled: true }) });
+  assert.equal(enabled.status, 200);
+  const assignment = await fetch(`${baseUrl}/api/modules/nurses/assistant`, { method: "PUT", headers, body: JSON.stringify({
+    date: "2027-04-01", doctorId: "doctor-1", doctorName: "Тестов", staffId, payMode: "fixed"
+  }) });
+  assert.equal(assignment.status, 200);
+  const disabled = await fetch(`${baseUrl}/api/modules/nurses/settings`, { method: "PUT", headers, body: JSON.stringify({ ...settingsPayload, assistantFixedDayEnabled: false, assistantFixedDayRate: 2000 }) });
+  assert.equal(disabled.status, 200);
+  const overview = await fetch(`${baseUrl}/api/modules/nurses/overview?month=2027-04`, { headers: { cookie } });
+  const data = await overview.json();
+  assert.equal(data.assignments[0].fixedPayAmount, 1500);
+  assert.equal(data.payroll.rows.find((row) => Number(row.staffId) === staffId).assistantPay, 1500);
+  const rejected = await fetch(`${baseUrl}/api/modules/nurses/assistant`, { method: "PUT", headers, body: JSON.stringify({
+    date: "2027-04-02", doctorId: "doctor-2", doctorName: "Тестов", staffId, payMode: "fixed"
+  }) });
+  assert.equal(rejected.status, 409);
+});
+
+test("visiting nurse can participate in the automatic procedure rotation", async (t) => {
+  const { baseUrl } = await startTestApp(t);
+  const login = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "админ", password: "админ" }) });
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  const session = await login.json();
+  const headers = { cookie, "content-type": "application/json", "x-csrf-token": session.csrfToken };
+  const createStaff = async (displayName, employmentType, rotationOrder, scheduleColor) => {
+    const response = await fetch(`${baseUrl}/api/modules/nurses/staff`, { method: "POST", headers, body: JSON.stringify({
+      displayName, employmentType, scheduleColor, rotationOrder, isActive: true
+    }) });
+    assert.equal(response.status, 200);
+    return Number((await response.json()).id);
+  };
+  const visitingId = await createStaff("Приходящая в цикле", "visiting", 1, "#336699");
+  const staffId = await createStaff("Штатная в цикле", "staff", 2, "#663399");
+  const autofill = await fetch(`${baseUrl}/api/modules/nurses/schedule/autofill`, { method: "POST", headers, body: JSON.stringify({ month: "2028-01" }) });
+  assert.equal(autofill.status, 200);
+  const overview = await fetch(`${baseUrl}/api/modules/nurses/overview?month=2028-01`, { headers: { cookie } });
+  const data = await overview.json();
+  assert.deepEqual(data.schedule.slice(0, 4).map((shift) => Number(shift.staffId)), [visitingId, visitingId, staffId, staffId]);
 });
 
 test("Renovatio users can be linked manually to employee profiles", async (t) => {

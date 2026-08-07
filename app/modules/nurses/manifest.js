@@ -1,7 +1,7 @@
 export const manifest = Object.freeze({
   id: "nurses",
   version: "1.0.0",
-  schemaVersion: 3,
+  schemaVersion: 5,
   label: "Медсёстры",
   description: "График процедурного кабинета, манипуляции, ассистирование стоматологам и расчёт зарплаты.",
   owner: "medical_operations",

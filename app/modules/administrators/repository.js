@@ -164,7 +164,7 @@ function nextMonth(month) {
 function safeWeekdays(value) {
   try {
     const parsed = JSON.parse(value || "[]");
-    if (Array.isArray(parsed) && parsed.length) return parsed.map(Number).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6);
+    if (Array.isArray(parsed)) return parsed.map(Number).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6);
   } catch {}
   return [1, 3, 6];
 }
