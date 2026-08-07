@@ -38,6 +38,10 @@ export const visitsModule = {
       const repository = new VisitsRepository(context.storage);
       return repository.timelineByDoctor(input || {});
     },
+    appointmentsByDoctor(input, context) {
+      const repository = new VisitsRepository(context.storage);
+      return repository.appointmentsByDoctor(input || {});
+    },
     nursingMonthFacts(input, context) {
       const repository = new VisitsRepository(context.storage);
       return repository.nursingMonthFacts(input || {});

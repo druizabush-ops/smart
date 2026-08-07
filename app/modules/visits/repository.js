@@ -93,6 +93,20 @@ export class VisitsRepository {
       .map((row) => ({ ...row, services: safeArray(row.servicesJson), servicesJson: undefined }));
   }
 
+  appointmentsByDoctor({ doctorId, dateFrom, dateTo }) {
+    return this.storage.prepare(`SELECT external_appointment_id AS appointmentId, visit_date AS visitDate,
+      time_start_raw AS timeStart, clinic_id AS clinicId, clinic_name AS clinicName,
+      doctor_id AS doctorId, doctor_name AS doctorName, patient_id AS patientId,
+      patient_number AS patientNumber, patient_name AS patientName, patient_birth_date AS patientBirthDate,
+      patient_phone AS patientPhone, patient_email AS patientEmail, status, status_id AS statusId,
+      services_json AS servicesJson FROM visits_appointments
+      WHERE doctor_id = ? AND visit_date >= ? AND visit_date <= ?
+        AND status <> 'refused' AND COALESCE(status_id, 0) <> 5
+      ORDER BY visit_date, time_start_raw, external_appointment_id`)
+      .all(doctorId, dateFrom, dateTo)
+      .map((row) => ({ ...row, services: safeArray(row.servicesJson), servicesJson: undefined }));
+  }
+
   appointmentsForPayroll(month, authorIds, doctorIdsInput = []) {
     const ids = [...new Set(authorIds.map(String).map((id) => id.trim()).filter(Boolean))];
     if (!ids.length) return [];
