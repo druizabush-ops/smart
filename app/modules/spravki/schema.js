@@ -1,27 +1,34 @@
 import { validationError } from "../../core/http/errors.js";
 
-export const statuses = ["draft", "created", "sent_to_clinic", "in_progress", "ready", "delivered", "cancelled"];
+export const workflowStatuses = ["reception", "doctor", "ready", "delivered", "cancelled"];
+export const documentTypes = ["passport", "registration", "snils", "old_license", "deprivation_tests", "other"];
 
-export function parseRequest(input) {
-  return {
-    localId: text(input?.localId, 100), patientName: required(input?.patientName, "Укажите ФИО пациента.", 200),
-    patientPhone: required(input?.patientPhone, "Укажите телефон пациента.", 80), clinicId: positiveId(input?.clinicId, "Выберите клинику."),
-    serviceId: positiveId(input?.serviceId, "Выберите услугу."), comment: text(input?.comment, 2000),
-    fields: input?.fields && typeof input.fields === "object" && !Array.isArray(input.fields) ? input.fields : {}, clientPaid: Boolean(input?.clientPaid)
-  };
+export function parseWorkflow(input) {
+  const status = text(input?.status, 40);
+  if (!workflowStatuses.includes(status)) throw validationError("Некорректный статус заявки.");
+  return { status, comment: text(input?.comment, 1000) };
 }
-export function parseClinic(input) { return { id: optionalId(input?.id), name: required(input?.name, "Укажите название клиники.", 200), active: input?.active !== false }; }
-export function parseService(input) {
-  const clinicIds = [...new Set((Array.isArray(input?.clinicIds) ? input.clinicIds : []).map((id) => positiveId(id, "Выберите клинику.")))];
-  if (!clinicIds.length) throw validationError("Выберите хотя бы одну клинику.");
-  return { id: optionalId(input?.id), name: required(input?.name, "Укажите название услуги.", 200), clinicIds,
-    purchasePriceMinor: money(input?.purchasePrice), salePriceMinor: money(input?.salePrice), active: input?.active !== false };
+export function parseReception(input) {
+  const categories = [...new Set((Array.isArray(input?.categories) ? input.categories : []).map((v) => text(v, 20)).filter(Boolean))];
+  return { categories, comment: text(input?.comment, 2000) };
 }
-export function parseStatus(input) { const status = text(input?.status, 40); if (!statuses.includes(status)) throw validationError("Некорректный статус."); return status; }
-export function parseMoneyAction(input) { return { clinicId: input?.clinicId ? positiveId(input.clinicId, "Выберите клинику.") : null, amountMinor: moneyRequired(input?.amount), comment: text(input?.comment, 500), occurredAt: text(input?.occurredAt, 40) || new Date().toISOString() }; }
-function money(value) { const n = Number(String(value ?? 0).replace(",", ".")); if (!Number.isFinite(n) || n < 0) throw validationError("Сумма указана неверно."); return Math.round(n * 100); }
-function moneyRequired(value) { const n = money(value); if (!n) throw validationError("Сумма должна быть больше нуля."); return n; }
-function positiveId(value, message) { const n = Number(value); if (!Number.isInteger(n) || n <= 0) throw validationError(message); return n; }
-function optionalId(value) { return value ? positiveId(value, "Некорректный идентификатор.") : null; }
-function required(value, message, max) { const result = text(value, max); if (!result) throw validationError(message); return result; }
-function text(value, max) { const result = String(value ?? "").trim(); if (result.length > max) throw validationError("Значение слишком длинное."); return result; }
+export function parseDocument(input) {
+  const type = text(input?.documentType, 40);
+  if (!documentTypes.includes(type)) throw validationError("Некорректный тип документа.");
+  const originalName = required(input?.originalName, "Укажите название файла.", 255);
+  const mimeType = required(input?.mimeType, "Не указан тип файла.", 100);
+  if (!/^(image\/(jpeg|png|heic)|application\/pdf)$/.test(mimeType)) throw validationError("Разрешены JPG, PNG, HEIC и PDF.");
+  const content = String(input?.contentBase64 || "").replace(/^data:[^;]+;base64,/, "");
+  let buffer;
+  try { buffer = Buffer.from(content, "base64"); } catch { throw validationError("Файл повреждён."); }
+  if (!buffer.length || buffer.length > 10 * 1024 * 1024) throw validationError("Размер файла должен быть от 1 байта до 10 МБ.");
+  return { type, originalName, mimeType, buffer };
+}
+export function parseSync(input) {
+  const today = new Date().toISOString().slice(0, 10);
+  const from = new Date(); from.setDate(from.getDate() - 30);
+  return { dateFrom: cleanDate(input?.dateFrom) || from.toISOString().slice(0, 10), dateTo: cleanDate(input?.dateTo) || today };
+}
+function cleanDate(value) { const v=text(value,10); if(v&&!/^\d{4}-\d{2}-\d{2}$/.test(v))throw validationError("Некорректная дата."); return v; }
+function required(value,message,max){const result=text(value,max);if(!result)throw validationError(message);return result;}
+function text(value,max){const result=String(value??"").trim();if(result.length>max)throw validationError("Значение слишком длинное.");return result;}

@@ -1,7 +1,7 @@
 export const manifest = Object.freeze({
   id: "spravki",
-  version: "1.0.0",
-  schemaVersion: 1,
+  version: "1.1.0",
+  schemaVersion: 2,
   label: "Справки",
   description: "Заявки на справки, клиники, услуги, расчеты и касса.",
   owner: "medical_operations",
@@ -12,11 +12,15 @@ export const manifest = Object.freeze({
   permissions: [
     { id: "spravki.view", label: "Просмотр заявок на справки" },
     { id: "spravki.manage", label: "Создание и обработка заявок на справки" },
+    { id: "spravki.reception", label: "Оформление заявок на ресепшене" },
+    { id: "spravki.doctor", label: "Работа главного врача со справками" },
+    { id: "spravki.administrator", label: "Выдача готовых справок пациентам" },
+    { id: "spravki.sync", label: "Обновление заявок из МИС" },
     { id: "spravki.finance", label: "Финансы и касса справок" },
     { id: "spravki.admin", label: "Настройки справок" }
   ],
   requiredPermission: "spravki.view",
-  dependencies: [],
+  dependencies: [{ id: "visits" }],
   publishes: ["spravki.request.created.v1", "spravki.request.status_changed.v1"],
   subscribes: []
 });
