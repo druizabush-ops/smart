@@ -90,7 +90,7 @@ function cookieHeaderFromBrowserCookies(cookies, targetUrl = "https://app.rnova.
 
 function findMisSessionTestVisits(limit = 5) {
   const visits = Object.values(store.getState().visits || {})
-    .filter((visit) => visit?.id && visit.hasLabRequest && !visit.isCanceled && !visit.isWeapon)
+    .filter((visit) => visit?.id && visit.hasLabRequest && !visit.clinicPickupAt && !visit.isCanceled && !visit.isWeapon)
     .sort((a, b) => String(b.dateCreated || b.timeStart || "").localeCompare(String(a.dateCreated || a.timeStart || "")));
   const preferred = visits.filter((visit) => !visit.labRequestNumber);
   const ordered = [...preferred, ...visits];
@@ -263,6 +263,9 @@ function publicVisitUpdate(visit) {
     manualSentAt: visit.manualSentAt || "",
     printedAt: visit.printedAt || "",
     noGemotestRequestSkippedAt: visit.noGemotestRequestSkippedAt || "",
+    clinicPickupAt: visit.clinicPickupAt || "",
+    clinicPickupNote: visit.clinicPickupNote || "",
+    receivedInClinicAt: visit.receivedInClinicAt || "",
   };
 }
 
@@ -374,6 +377,7 @@ function misDetailBridgeCandidateVisits() {
       (visit) =>
         visit?.id &&
         visit.hasLabRequest &&
+        !visit.clinicPickupAt &&
         !visit.labRequestNumber &&
         (!limitEnabled || Number(visit.labRequestLookupAttempts || 0) < maxAttempts) &&
         !isCanceledStoredVisit(visit) &&
@@ -388,6 +392,7 @@ function labResultBridgeCandidateVisits() {
       (visit) =>
         visit?.id &&
         visit.hasLabRequest &&
+        !visit.clinicPickupAt &&
         !visit.ready &&
         visit.patientId &&
         (visit.labRequestNumber || visit.orderId) &&
@@ -900,7 +905,7 @@ function bulkSentCandidates(anchorText) {
 
   const candidates = Object.values(store.getState().visits || {})
     .filter((visit) => {
-      if (visit.isWeapon || visit.isCanceled || !visit.ready || alreadySent(visit)) return false;
+      if (visit.isWeapon || visit.isCanceled || visit.clinicPickupAt || !visit.ready || alreadySent(visit)) return false;
       const date = visitOrderDate(visit);
       return date && date.getTime() <= anchorDate.getTime();
     })
@@ -1530,8 +1535,9 @@ app.post("/api/visits/:id/email", async (req, res) => {
 
   const transporter = mailer.getTransport(config);
 
+  let deliveryInfo;
   try {
-    await transporter.sendMail({
+    deliveryInfo = await transporter.sendMail({
       from: config.smtp.from,
       to,
       subject,
@@ -1554,14 +1560,52 @@ app.post("/api/visits/:id/email", async (req, res) => {
     return;
   }
 
+  const accepted = (deliveryInfo?.accepted || []).map(String);
+  const rejected = (deliveryInfo?.rejected || []).map(String);
+  if (!accepted.length || rejected.length) {
+    const reason = rejected.length
+      ? `Почтовый сервер отклонил адрес: ${rejected.join(", ")}`
+      : "Почтовый сервер не подтвердил адрес получателя";
+    store.addDeliveryEvent(visit.id, "email", "failed", {
+      recipient: to,
+      note: reason,
+      accepted,
+      rejected,
+      response: deliveryInfo?.response || "",
+    });
+    store.addLog("error", "Email recipient was rejected", {
+      appointmentId: visit.id,
+      accepted,
+      rejected,
+      response: deliveryInfo?.response || "",
+    });
+    res.status(502).json({ error: reason });
+    return;
+  }
+
   const updated = store.updateVisit(visit.id, {
     ...(!visit.firstSentAt ? sentPatch() : {}),
     emailSentAt: new Date().toISOString(),
     patientEmail: to,
   });
   store.addLog("email", `Result sent to ${to}`, { appointmentId: visit.id });
-  store.addDeliveryEvent(visit.id, "email", "sent", { recipient: to, at: updated.emailSentAt });
-  res.json(updated);
+  store.addDeliveryEvent(visit.id, "email", "sent", {
+    recipient: to,
+    at: updated.emailSentAt,
+    accepted,
+    messageId: deliveryInfo?.messageId || "",
+    response: deliveryInfo?.response || "",
+  });
+  res.json({
+    ...updated,
+    emailDelivery: {
+      status: "accepted",
+      accepted,
+      rejected,
+      messageId: deliveryInfo?.messageId || "",
+      response: deliveryInfo?.response || "",
+    },
+  });
 });
 
 app.post("/api/visits/:id/messenger-opened", (req, res) => {
@@ -1587,13 +1631,48 @@ app.post("/api/visits/:id/manual-sent", (req, res) => {
   if (!visit) return;
 
   const now = new Date().toISOString();
+  const clinicPickupCompleted = Boolean(visit.clinicPickupAt);
+  const note = req.body.note || (clinicPickupCompleted ? "Выдано пациенту в клинике" : "Marked as sent manually");
   const updated = store.updateVisit(visit.id, {
     ...(!visit.firstSentAt ? { firstSentAt: now } : {}),
     manualSentAt: now,
-    manualSentNote: req.body.note || "Marked as sent manually",
+    manualSentNote: note,
+    ...(clinicPickupCompleted ? { receivedInClinicAt: now, deliveryStatus: "received_in_clinic" } : {}),
   });
-  store.addLog("manual-sent", "Result marked as sent manually", { appointmentId: visit.id });
-  store.addDeliveryEvent(visit.id, "manual", "sent", { at: now, note: updated.manualSentNote });
+  store.addLog(
+    clinicPickupCompleted ? "clinic-pickup" : "manual-sent",
+    clinicPickupCompleted ? "Result collected by patient at the clinic" : "Result marked as sent manually",
+    { appointmentId: visit.id },
+  );
+  store.addDeliveryEvent(
+    visit.id,
+    clinicPickupCompleted ? "clinic" : "manual",
+    clinicPickupCompleted ? "received" : "sent",
+    { at: now, note: updated.manualSentNote },
+  );
+  res.json(updated);
+});
+
+app.post("/api/visits/:id/clinic-pickup", (req, res) => {
+  const visit = requireReadyVisit(req, res);
+  if (!visit) return;
+  if (visit.isCanceled || visit.isWeapon) {
+    res.status(409).json({ error: "Only regular lab visits can be marked for clinic pickup" });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const note = String(req.body?.note || "Заберёт сам в клинике").trim();
+  const updated = store.updateVisit(visit.id, {
+    clinicPickupAt: now,
+    clinicPickupNote: note,
+    deliveryStatus: "clinic_pickup_planned",
+  });
+  store.addLog("clinic-pickup", "Patient will collect the result at the clinic", {
+    appointmentId: visit.id,
+    patientName: visit.patientName,
+  });
+  store.addDeliveryEvent(visit.id, "clinic", "pickup_planned", { at: now, note });
   res.json(updated);
 });
 

@@ -46,6 +46,8 @@ export class Router {
       const session = this.auth.resolveSession(req);
       if (route.options.auth !== false && !session) throw unauthorized();
       if (route.options.permission && !this.permissions.has(session?.user, route.options.permission)) throw forbidden();
+      if (route.options.anyPermission?.length
+        && !route.options.anyPermission.some((permission) => this.permissions.has(session?.user, permission))) throw forbidden();
       if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) this.verifyMutation(req, session, route.options.auth !== false);
 
       const result = await route.handler({ req, res, url, params, session, requestId });

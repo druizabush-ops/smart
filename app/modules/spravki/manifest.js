@@ -1,7 +1,7 @@
 export const manifest = Object.freeze({
   id: "spravki",
-  version: "1.1.0",
-  schemaVersion: 2,
+  version: "3.1.0",
+  schemaVersion: 14,
   label: "Справки",
   description: "Заявки на справки, клиники, услуги, расчеты и касса.",
   owner: "medical_operations",
@@ -20,7 +20,7 @@ export const manifest = Object.freeze({
     { id: "spravki.admin", label: "Настройки справок" }
   ],
   requiredPermission: "spravki.view",
-  dependencies: [{ id: "visits" }],
+  dependencies: [{ id: "visits" }, { id: "administrators" }],
   publishes: ["spravki.request.created.v1", "spravki.request.status_changed.v1"],
   subscribes: []
 });

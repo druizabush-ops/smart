@@ -130,7 +130,10 @@ export class PlatformService {
       permissions: this.allPermissions(),
       sidebarOrder: this.sidebarOrder(),
       migrations: this.storage.prepare("SELECT module_id AS moduleId, version, name, applied_at AS appliedAt FROM platform_migrations ORDER BY module_id, version").all(),
-      audit: this.storage.prepare("SELECT occurred_at AS occurredAt, action, module_id AS moduleId, entity_type AS entityType, entity_id AS entityId FROM platform_audit_log ORDER BY id DESC LIMIT 30").all()
+      audit: this.storage.prepare(`SELECT occurred_at AS occurredAt,action,module_id AS moduleId,
+        entity_type AS entityType,entity_id AS entityId,details_json AS detailsJson
+        FROM platform_audit_log ORDER BY id DESC LIMIT 30`).all().map((entry) => ({ ...entry,
+        details: safeJson(entry.detailsJson, {}), detailsJson: undefined }))
     };
   }
 
@@ -144,6 +147,8 @@ export class PlatformService {
     const index = new Map(this.sidebarOrder().map((id, position) => [id, position]));
     return this.registry.manifests()
       .filter((manifest) => this.permissions.has(user, manifest.requiredPermission))
+      .map((manifest) => ({ ...manifest, badgeCount: this.registry.navigationBadge(manifest.id, user, {
+        storage: this.storage, permissions: this.permissions, registry: this.registry, audit: this.audit, platform: this }) }))
       .sort((a, b) => (index.get(a.id) ?? a.nav.order ?? 1000) - (index.get(b.id) ?? b.nav.order ?? 1000));
   }
 
@@ -257,4 +262,8 @@ function weakPasswordHash(password) {
   const salt = Buffer.from("smart-admin-seed-1");
   const hash = scryptSync(String(password), salt, 64, { N: 16384, r: 8, p: 1 });
   return `scrypt$16384$8$1$${salt.toString("base64")}$${hash.toString("base64")}`;
+}
+
+function safeJson(value, fallback) {
+  try { return value ? JSON.parse(value) : fallback; } catch { return fallback; }
 }

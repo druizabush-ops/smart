@@ -244,6 +244,18 @@ export class AdministratorsService {
     });
   }
 
+  activeStaff() {
+    return this.staffWithUsers().filter((item) => item.isActive).map((item) => ({
+      id: item.id,
+      platformUserId: item.platformUserId,
+      displayName: item.displayName,
+      renovatioUserId: item.renovatioUserId || "",
+      employeeId: item.employeeId,
+      employeeLinked: item.employeeLinked,
+      renovatioLinked: item.renovatioLinked
+    }));
+  }
+
   payrollFacts(month, staff) {
     const authorIds = staff.map((item) => item.renovatioUserId).filter(Boolean);
     if (!authorIds.length) return [];

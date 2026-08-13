@@ -1,0 +1,2 @@
+import {manifest} from "./manifest.js";import {migration001} from "./migrations/001_initial.js";import {DoctorProfitabilityRepository} from "./repository.js";import {DoctorProfitabilityService} from "./service.js";import {registerRoutes} from "./routes.js";
+export const doctorProfitabilityModule={manifest,migrations:[migration001],registerRoutes(router,context){const repository=new DoctorProfitabilityRepository(context.storage),service=new DoctorProfitabilityService(context,repository);registerRoutes(router,{service});},publicServices:{},registerSubscriptions(){}};

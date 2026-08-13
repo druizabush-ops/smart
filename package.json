@@ -17,8 +17,14 @@
     "test": "node --test --test-concurrency=1"
   },
   "dependencies": {
+    "busboy": "^1.6.0",
     "express": "^5.2.1",
     "nodemailer": "^9.0.1",
-    "pdf-parse": "^2.4.5"
+    "pdf-lib": "^1.17.1",
+    "pdf-parse": "^2.4.5",
+    "pdfkit": "^0.17.2",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.3",
+    "yazl": "^3.3.1"
   }
 }

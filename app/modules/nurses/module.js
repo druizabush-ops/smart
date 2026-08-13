@@ -7,4 +7,4 @@ import { migration005 } from "./migrations/005_procedure_overlap_setting.js";
 import { NursesRepository } from "./repository.js";
 import { NursesService } from "./service.js";
 import { registerRoutes } from "./routes.js";
-export const nursesModule={manifest,migrations:[migration001,migration002,migration003,migration004,migration005],registerRoutes(router,context){const repository=new NursesRepository(context.storage);const service=new NursesService({...context,repository});service.ensureSeedData();registerRoutes(router,{service});},publicServices:{},registerSubscriptions(){}};
+export const nursesModule={manifest,migrations:[migration001,migration002,migration003,migration004,migration005],registerRoutes(router,context){const repository=new NursesRepository(context.storage);const service=new NursesService({...context,repository});service.ensureSeedData();registerRoutes(router,{service});},publicServices:{profitabilityCosts(input,context){const repository=new NursesRepository(context.storage);const service=new NursesService({...context,repository});return service.profitabilityCosts(input||{});}},registerSubscriptions(){}};

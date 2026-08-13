@@ -9,3 +9,6 @@ runtime-test/
 Thumbs.db
 coverage/
 Smart - lab monitor/
+/output/
+/smart_po/
+/tmp/

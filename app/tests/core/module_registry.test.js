@@ -24,3 +24,10 @@ test("registry rejects a settings permission missing from the manifest catalog",
   };
   assert.throws(() => new ModuleRegistry([invalidModule]), /settings.permission/);
 });
+
+test("registry exposes an optional per-user navigation badge", () => {
+  const registry = new ModuleRegistry([{ ...exampleModule,
+    navigationBadge(user, context) { return user.id + context.pending; } }]);
+  assert.equal(registry.navigationBadge("example", { id: 2 }, { pending: 3 }), 5);
+  assert.equal(registry.navigationBadge("missing", { id: 2 }, { pending: 3 }), 0);
+});

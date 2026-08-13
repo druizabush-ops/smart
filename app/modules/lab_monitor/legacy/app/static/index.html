@@ -5,8 +5,10 @@
     <meta name="smart-lab-monitor" content="1" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Мониторинг анализов</title>
-    <link rel="icon" href="/lab-monitor-app/assets/smart-lab-icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/lab-monitor-app/styles.css" />
+    <link id="appFavicon" rel="icon" href="/lab-monitor-app/assets/smart-lab-icon.svg" type="image/svg+xml" />
+    <link rel="alternate icon" href="/lab-monitor-app/assets/smart-lab-icon.ico" />
+    <link rel="apple-touch-icon" href="/lab-monitor-app/assets/smart-lab-icon-180.png" />
+    <link rel="stylesheet" href="/lab-monitor-app/styles.css?v=20260807-1" />
   </head>
   <body>
     <header class="topbar">
@@ -15,6 +17,10 @@
         <h1>Мониторинг анализов</h1>
       </div>
       <div class="topbar-actions">
+        <div id="syncState" class="sync-state" role="status" aria-live="polite">
+          <span class="sync-state-dot" aria-hidden="true"></span>
+          <span>Получаем состояние системы…</span>
+        </div>
         <button id="refreshInfoBtn" class="topbar-icon-btn primary" type="button" title="Обновить информацию" aria-label="Обновить информацию">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M20 11a8 8 0 0 0-14.2-5" />
@@ -23,6 +29,7 @@
             <path d="M20 19v-5h-5" />
           </svg>
         </button>
+        <button id="helpBtn" class="topbar-icon-btn" type="button" title="Помощь и обучение" aria-label="Помощь и обучение">?</button>
         <button id="settingsBtn" class="topbar-icon-btn" type="button" title="Настройки" aria-label="Настройки">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" />
@@ -36,19 +43,41 @@
       <aside class="sidebar" id="sidebarNav">
         <button type="button" class="side-link gemotest" data-section="lab">
           <span>Гемотест</span>
+          <b class="nav-count" data-nav-count="lab" hidden></b>
           <i class="nav-dot" aria-hidden="true"></i>
         </button>
-        <button type="button" class="side-link weapon" data-section="weapon">Оружие</button>
-        <button type="button" class="side-link muted" data-section="canceled">Отмененные</button>
-        <button type="button" class="side-link tutorial" id="tutorialBtn">Обучение</button>
+        <button type="button" class="side-link weapon" data-section="weapon">
+          <span>Оружейные анализы</span>
+          <b class="nav-count" data-nav-count="weapon" hidden></b>
+        </button>
+        <div class="sidebar-divider" aria-hidden="true"></div>
+        <button type="button" class="side-link muted" data-section="canceled">Отменённые</button>
+        <button type="button" class="side-link tutorial" id="tutorialBtn" hidden>Обучение</button>
       </aside>
 
       <section class="content">
+        <header class="section-heading">
+          <div>
+            <p class="section-kicker">Рабочая очередь</p>
+            <h2 id="sectionTitle">Лабораторные результаты</h2>
+            <p id="sectionSummary">Приоритеты, готовность и доставка результатов</p>
+          </div>
+          <div class="queue-tools">
+            <span>Плотность</span>
+            <div class="mode-switch density-switch" id="densityTabs" aria-label="Плотность карточек">
+              <button type="button" data-action="set-density" data-density="comfortable">Комфортный</button>
+              <button type="button" data-action="set-density" data-density="compact">Расширенный</button>
+            </div>
+          </div>
+        </header>
         <section class="stats" id="stats"></section>
 
         <section class="filters">
           <div class="search-stack">
-            <input id="searchInput" type="search" placeholder="ФИО, заявка, счет" />
+            <label class="search-field">
+              <span class="visually-hidden">Поиск</span>
+              <input id="searchInput" type="search" placeholder="ФИО, телефон, заявка или счёт" />
+            </label>
             <div class="display-controls">
               <label class="display-control">
                 <span>Тип отображения</span>
@@ -66,7 +95,7 @@
               </label>
             </div>
           </div>
-          <input id="phoneInput" type="search" inputmode="tel" placeholder="Телефон" />
+          <input id="phoneInput" class="visually-hidden" type="search" inputmode="tel" tabindex="-1" aria-hidden="true" />
           <select id="periodFilter">
             <option value="smart_days">Умный период</option>
             <option value="today">Сегодня</option>
@@ -84,6 +113,7 @@
           <input id="dateToInput" type="date" class="custom-period" />
         </section>
         <div class="period-hint period-hint-row" id="periodHint"></div>
+        <div class="active-filters" id="activeFilters" aria-live="polite"></div>
 
         <section id="visits" class="visits"></section>
         <div class="load-more-row">
@@ -183,6 +213,7 @@
             </header>
             <div class="dialog-actions bulk-actions">
               <button type="button" id="refreshDiagnosticsBtn">Проверить состояние</button>
+              <button type="button" id="copyDiagnosticsBtn">Скопировать отчёт</button>
             </div>
             <div id="diagnosticsResult" class="bulk-result"></div>
           </section>
@@ -236,6 +267,48 @@
       </form>
     </dialog>
 
+    <dialog id="emailPreviewDialog" class="email-preview-dialog" aria-labelledby="emailPreviewTitle">
+      <form id="emailPreviewForm">
+        <header class="dialog-header">
+          <div>
+            <h2 id="emailPreviewTitle">Отправка результата по Email</h2>
+            <p id="emailPreviewPatient"></p>
+          </div>
+          <button type="button" id="closeEmailPreview" class="icon-btn" aria-label="Закрыть">×</button>
+        </header>
+
+        <div class="email-preview-fields">
+          <label>
+            <span>Email получателя</span>
+            <input id="emailPreviewTo" type="email" autocomplete="email" required />
+          </label>
+          <label>
+            <span>Тема</span>
+            <input id="emailPreviewSubject" required />
+          </label>
+          <label>
+            <span>Текст сообщения</span>
+            <textarea id="emailPreviewBody" rows="6" required></textarea>
+          </label>
+        </div>
+
+        <div class="email-attachment-preview">
+          <span class="email-attachment-icon" aria-hidden="true">PDF</span>
+          <div>
+            <strong>Результаты лабораторных исследований</strong>
+            <span>PDF будет прикреплён к письму автоматически</span>
+          </div>
+        </div>
+
+        <div id="emailDeliveryStatus" class="email-delivery-status" role="status" aria-live="polite" hidden></div>
+
+        <div class="dialog-actions email-preview-actions">
+          <button type="button" id="cancelEmailPreview">Отмена</button>
+          <button type="submit" id="sendEmailPreviewBtn" class="primary">Отправить письмо</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="errorDialog" class="error-dialog" aria-labelledby="errorDialogTitle">
       <form method="dialog">
         <header class="dialog-header">
@@ -285,12 +358,12 @@
         <div id="tutorialBody" class="tutorial-body"></div>
         <div class="tutorial-actions">
           <button type="button" id="tutorialPrevBtn">Назад</button>
-          <button type="button" id="tutorialFinishBtn">Завершить</button>
+          <button type="button" id="tutorialFinishBtn">Пропустить</button>
           <button type="button" id="tutorialNextBtn" class="primary">Дальше</button>
         </div>
       </section>
     </div>
 
-    <script src="/lab-monitor-app/app.js"></script>
+    <script src="/lab-monitor-app/app.js?v=20260807-1"></script>
   </body>
 </html>

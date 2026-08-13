@@ -1,6 +1,6 @@
 export const manifest = Object.freeze({
   id: "administrators",
-  version: "1.3.0",
+  version: "1.4.0",
   schemaVersion: 5,
   label: "Администраторы",
   description: "График работы, настройки KPI и расчет зарплаты администраторов.",
