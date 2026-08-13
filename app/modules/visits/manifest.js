@@ -1,6 +1,6 @@
 export const manifest = Object.freeze({
   id: "visits",
-  version: "1.0.0",
+  version: "1.1.0",
   schemaVersion: 2,
   label: "Визиты",
   description: "Локальный кэш визитов из МИС Renovatio, просмотр, фильтрация и подготовка аналитики.",

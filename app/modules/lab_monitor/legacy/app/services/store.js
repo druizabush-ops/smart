@@ -43,7 +43,7 @@ const DEFAULT_CONFIG = {
   messengerUrl: "https://web.max.ru",
   messengerMessageTemplate: "Добрый день, {patientFirstMiddle}! Направляем результаты лабораторных исследований.",
   messengerMessageExtra: "",
-  defaultEmailSubject: "Результаты лабораторных исследований",
+  defaultEmailSubject: "Результаты лабораторных исследований СМАРТ",
   defaultEmailBody: "Здравствуйте! Во вложении результаты лабораторных исследований.",
   smtp: {
     host: "",
@@ -260,6 +260,10 @@ function sentAt(visit) {
   );
 }
 
+function isClinicPickupPending(visit) {
+  return Boolean(visit.clinicPickupAt && !visit.receivedInClinicAt && !visit.manualSentAt && !visit.printedAt);
+}
+
 function shouldIgnorePeriod(visit) {
   return Boolean(
     visit.labWaitingAttention ||
@@ -372,6 +376,7 @@ function decorateVisit(visit, config) {
     !visit.ready &&
     olderThanDays(visitDate, config.labAttentionDays, now);
   const labSendOverdue = !weapon && !canceled && Boolean(visit.ready) && !firstSent && isBeforeToday(resultReadyAt, now);
+  const clinicPickup = isClinicPickupPending(visit);
 
   return {
     ...visit,
@@ -379,10 +384,10 @@ function decorateVisit(visit, config) {
     isWeapon: weapon,
     firstSentAtEffective: firstSent,
     labWaitingAttention,
-    labSendOverdue,
+    labSendOverdue: labSendOverdue && !clinicPickup,
     weaponSendOverdue,
     weaponGiveOverdue,
-    isOverdue: labWaitingAttention || labSendOverdue || weaponSendOverdue || weaponGiveOverdue,
+    isOverdue: labWaitingAttention || (labSendOverdue && !clinicPickup) || weaponSendOverdue || weaponGiveOverdue,
     weaponStage: weapon
       ? visit.weaponGivenToPatientAt
         ? "done"
@@ -761,6 +766,9 @@ function createStore(dataDir) {
     let visits = db.prepare(sql).all(...params).map((row) => state.visits[String(row.id)]).filter(Boolean).map((visit) => decorateVisit(visit, config));
     if (query.view === "weapon") visits = visits.filter((visit) => visit.isWeapon && !visit.isCanceled);
     else if (query.view === "canceled") visits = visits.filter((visit) => visit.isCanceled);
+    else if (query.view === "clinic-pickup") {
+      visits = visits.filter((visit) => !visit.isWeapon && !visit.isCanceled && isClinicPickupPending(visit));
+    }
     else if (query.view === "all" || query.view === "status") {
       visits = visits.filter((visit) => !visit.isWeapon);
       if (query.hideCanceled === "true") visits = visits.filter((visit) => !visit.isCanceled);
@@ -782,14 +790,18 @@ function createStore(dataDir) {
         (a, b) => rank(a) - rank(b) || String(b.dateCreated || b.timeStart || "").localeCompare(String(a.dateCreated || a.timeStart || "")),
       );
     }
+    if (query.view === "clinic-pickup") {
+      return visits.sort((a, b) => String(b.clinicPickupAt || "").localeCompare(String(a.clinicPickupAt || "")));
+    }
     if (query.view === "status") {
       const rank = (visit) => {
-        if (visit.isCanceled) return 5;
+        if (visit.isCanceled) return 6;
         if (visit.labSendOverdue) return 0;
         if (visit.labWaitingAttention) return 1;
+        if (isClinicPickupPending(visit)) return 4;
         if (visit.ready && !sentAt(visit)) return 2;
         if (!visit.ready) return 3;
-        return 4;
+        return 5;
       };
       return visits.sort(
         (a, b) =>
@@ -806,7 +818,8 @@ function createStore(dataDir) {
     let visits = Object.values(state.visits).map((visit) => decorateVisit(visit, config));
     visits = filterByPeriod(visits, query);
     visits = filterBySearch(visits, query);
-    const labVisits = visits.filter((visit) => !visit.isCanceled && !visit.isWeapon);
+    const pickupVisits = visits.filter((visit) => !visit.isCanceled && !visit.isWeapon && isClinicPickupPending(visit));
+    const labVisits = visits.filter((visit) => !visit.isCanceled && !visit.isWeapon && !isClinicPickupPending(visit));
     return {
       total: visits.length,
       canceled: visits.filter((visit) => visit.isCanceled).length,
@@ -824,6 +837,7 @@ function createStore(dataDir) {
       messengerOpened: labVisits.filter((visit) => visit.messengerOpenedAt).length,
       manualSent: labVisits.filter((visit) => visit.manualSentAt).length,
       printed: labVisits.filter((visit) => visit.printedAt).length,
+      clinicPickup: pickupVisits.length,
       lastSyncAt: state.lastSyncAt,
       visitLoad: state.visitLoad || null,
     };

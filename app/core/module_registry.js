@@ -54,6 +54,11 @@ export class ModuleRegistry {
     return this.modules.map(({ manifest }) => manifest);
   }
 
+  navigationBadge(moduleId, user, context) {
+    const module = this.byId.get(moduleId);
+    return module?.navigationBadge ? Number(module.navigationBadge(user, context) || 0) : 0;
+  }
+
   permissions() {
     return this.manifests().flatMap((manifest) => manifest.permissions);
   }

@@ -25,8 +25,7 @@ function parseMisDate(value) {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-function currentMonthRange(config = {}) {
-  const now = new Date();
+function currentMonthRange(config = {}, now = new Date()) {
   const from = parseMisDate(config.visitsDateFrom) || new Date(now.getFullYear(), now.getMonth(), 1, 0, 0);
   const to = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59);
   return {
@@ -35,6 +34,34 @@ function currentMonthRange(config = {}) {
     dateFrom: formatDateTime(from),
     dateTo: formatDateTime(to),
   };
+}
+
+function splitAppointmentRange(range, maxDays = 31) {
+  const from = range?.from instanceof Date ? new Date(range.from) : parseMisDate(range?.dateFrom);
+  const to = range?.to instanceof Date ? new Date(range.to) : parseMisDate(range?.dateTo);
+  if (!from || !to || from > to) return [range];
+
+  const chunks = [];
+  let chunkFrom = from;
+  while (chunkFrom <= to) {
+    const chunkTo = new Date(chunkFrom);
+    chunkTo.setDate(chunkTo.getDate() + Math.max(1, Number(maxDays || 31)) - 1);
+    chunkTo.setHours(23, 59, 0, 0);
+    if (chunkTo > to) chunkTo.setTime(to.getTime());
+
+    chunks.push({
+      from: new Date(chunkFrom),
+      to: new Date(chunkTo),
+      dateFrom: formatDateTime(chunkFrom),
+      dateTo: formatDateTime(chunkTo),
+    });
+
+    const nextFrom = new Date(chunkTo);
+    nextFrom.setDate(nextFrom.getDate() + 1);
+    nextFrom.setHours(0, 0, 0, 0);
+    chunkFrom = nextFrom;
+  }
+  return chunks;
 }
 
 function cleanId(value) {
@@ -100,17 +127,31 @@ class MisClient {
 
   async getAppointments(range = currentMonthRange(this.config)) {
     const doctorId = await this.resolveDoctorId();
-    return this.call(
-      "getAppointments",
-      {
-        doctor_id: doctorId,
-        clinic_id: this.config.clinicId,
-        date_from: range.dateFrom,
-        date_to: range.dateTo,
-        show_patient_data: 1,
-      },
-      { version: this.config.appointmentsApiVersion },
-    );
+    const appointments = [];
+    const seenIds = new Set();
+
+    for (const chunk of splitAppointmentRange(range)) {
+      const result = await this.call(
+        "getAppointments",
+        {
+          doctor_id: doctorId,
+          clinic_id: this.config.clinicId,
+          date_from: chunk.dateFrom,
+          date_to: chunk.dateTo,
+          show_patient_data: 1,
+        },
+        { version: this.config.appointmentsApiVersion },
+      );
+
+      for (const appointment of Array.isArray(result) ? result : []) {
+        const id = cleanId(appointment?.id);
+        if (id && seenIds.has(id)) continue;
+        if (id) seenIds.add(id);
+        appointments.push(appointment);
+      }
+    }
+
+    return appointments;
   }
 
   async getAppointmentServices(appointmentIds) {
@@ -248,5 +289,5 @@ class MisClient {
   }
 }
 
-module.exports = { MisClient, formatDate, formatDateTime, parseMisDate, currentMonthRange };
+module.exports = { MisClient, formatDate, formatDateTime, parseMisDate, currentMonthRange, splitAppointmentRange };
 const { fetchWithRetry } = require("./http");

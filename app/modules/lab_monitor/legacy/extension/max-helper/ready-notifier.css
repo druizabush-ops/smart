@@ -98,3 +98,10 @@
   font-weight: 800 !important;
   line-height: 1 !important;
 }
+
+@media print {
+  #rnova-ready-notifier-root {
+    display: none !important;
+    visibility: hidden !important;
+  }
+}

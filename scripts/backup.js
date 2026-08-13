@@ -1,9 +1,9 @@
 import { createApplication } from "../app/server.js";
-import { createBackup } from "../app/core/storage/backup.js";
+import { createFullBackup } from "../app/core/storage/backup.js";
 
 const app = createApplication();
 try {
-  console.log(createBackup(app.context.storage, app.context.config.backupDir, "cli"));
+  console.log(createFullBackup(app.context.storage, app.context.config, "cli"));
 } finally {
   app.close();
 }

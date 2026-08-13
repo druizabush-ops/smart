@@ -107,6 +107,35 @@ export class VisitsRepository {
       .map((row) => ({ ...row, services: safeArray(row.servicesJson), servicesJson: undefined }));
   }
 
+  appointmentsForTracking({ doctorIds = [], dateFrom, dateTo }) {
+    const ids = [...new Set((Array.isArray(doctorIds) ? doctorIds : []).map(String).map((id) => id.trim()).filter(Boolean))];
+    if (!ids.length) return [];
+    const placeholders = ids.map(() => "?").join(",");
+    return this.storage.prepare(`SELECT external_appointment_id AS appointmentId, visit_date AS visitDate,
+      time_start_raw AS timeStart, clinic_id AS clinicId, clinic_name AS clinicName,
+      doctor_id AS doctorId, doctor_name AS doctorName, patient_id AS patientId,
+      patient_number AS patientNumber, patient_name AS patientName, patient_birth_date AS patientBirthDate,
+      patient_phone AS patientPhone, patient_email AS patientEmail, patient_data_json AS patientDataJson,
+      author_id AS authorId, original_author_id AS originalAuthorId, author_name AS authorName,
+      status, status_id AS statusId, date_canceled_raw AS dateCanceledRaw, services_json AS servicesJson
+      FROM visits_appointments WHERE doctor_id IN (${placeholders}) AND visit_date >= ? AND visit_date <= ?
+      ORDER BY visit_date, time_start_raw, external_appointment_id`)
+      .all(...ids, dateFrom, dateTo)
+      .map(trackingVisit);
+  }
+
+  appointmentById(appointmentId) {
+    const row = this.storage.prepare(`SELECT external_appointment_id AS appointmentId, visit_date AS visitDate,
+      time_start_raw AS timeStart, clinic_id AS clinicId, clinic_name AS clinicName,
+      doctor_id AS doctorId, doctor_name AS doctorName, patient_id AS patientId,
+      patient_number AS patientNumber, patient_name AS patientName, patient_birth_date AS patientBirthDate,
+      patient_phone AS patientPhone, patient_email AS patientEmail, patient_data_json AS patientDataJson,
+      author_id AS authorId, original_author_id AS originalAuthorId, author_name AS authorName,
+      status, status_id AS statusId, date_canceled_raw AS dateCanceledRaw, services_json AS servicesJson
+      FROM visits_appointments WHERE external_appointment_id = ?`).get(String(appointmentId));
+    return row ? trackingVisit(row) : null;
+  }
+
   appointmentsForPayroll(month, authorIds, doctorIdsInput = []) {
     const ids = [...new Set(authorIds.map(String).map((id) => id.trim()).filter(Boolean))];
     if (!ids.length) return [];
@@ -126,6 +155,17 @@ export class VisitsRepository {
       FROM visits_appointments
       WHERE visit_date >= ? AND visit_date < ? AND doctor_id != ''
       GROUP BY doctor_id, doctor_name ORDER BY label, id`).all(`${month}-01`, nextMonth(month));
+  }
+
+  profitabilityAppointments({ dateFrom, dateTo }) {
+    return this.storage.prepare(`SELECT external_appointment_id AS appointmentId, visit_date AS visitDate,
+      time_start_raw AS timeStart, time_end_raw AS timeEnd, date_completed_raw AS dateCompleted,
+      doctor_id AS doctorId, doctor_name AS doctorName, patient_number AS patientNumber,
+      patient_name AS patientName, status, status_id AS statusId, services_json AS servicesJson
+      FROM visits_appointments WHERE visit_date >= ? AND visit_date <= ?
+        AND status <> 'refused' AND COALESCE(status_id, 0) <> 5
+      ORDER BY visit_date, time_start_raw, doctor_name`).all(dateFrom, dateTo)
+      .map((row) => ({ ...row, services: safeArray(row.servicesJson), servicesJson: undefined }));
   }
 
   nursingMonthFacts({ month, dentistNames = [] }) {
@@ -243,6 +283,11 @@ function publicVisit(row) {
     isProf: Boolean(row.isProf), isQueue: Boolean(row.isQueue), services: parseJson(row.servicesJson, []),
     patientData: parseJson(row.patientDataJson, []), raw: parseJson(row.rawJson, {}), rawV2: parseJson(row.rawV2Json, {}),
     servicesJson: undefined, patientDataJson: undefined, rawJson: undefined, rawV2Json: undefined };
+}
+
+function trackingVisit(row) {
+  return { ...row, services: safeArray(row.servicesJson), patientData: parseJson(row.patientDataJson, {}),
+    servicesJson: undefined, patientDataJson: undefined };
 }
 
 function safeArray(value) {

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig } from "./core/config.js";
 import { log } from "./core/logger.js";
 import { Storage } from "./core/storage/database.js";
+import { startDailyBackups } from "./core/storage/backup.js";
 import { coreMigrations, runMigrations, seedPlatform } from "./core/storage/migrations.js";
 import { PermissionService } from "./core/permissions.js";
 import { AuthService } from "./core/auth/service.js";
@@ -23,6 +24,7 @@ import { financesModule } from "./modules/finances/module.js";
 import { labMonitorModule } from "./modules/lab_monitor/module.js";
 import { spravkiModule } from "./modules/spravki/module.js";
 import { dentalMonitorModule } from "./modules/dental_monitor/module.js";
+import { doctorProfitabilityModule } from "./modules/doctor_profitability/module.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml" };
@@ -34,7 +36,7 @@ export function createApplication(overrides = {}) {
   runMigrations(storage, "platform", coreMigrations);
   seedPlatform(storage);
 
-  const registry = new ModuleRegistry([renovatioModule, visitsModule, financesModule, spravkiModule, dentalMonitorModule, labMonitorModule, administratorsModule, nursesModule, exampleModule]);
+  const registry = new ModuleRegistry([renovatioModule, visitsModule, financesModule, spravkiModule, dentalMonitorModule, labMonitorModule, administratorsModule, nursesModule, doctorProfitabilityModule, exampleModule]);
   for (const module of registry.modules) runMigrations(storage, module.manifest.id, module.migrations || []);
 
   const permissions = new PermissionService(storage);
@@ -50,13 +52,20 @@ export function createApplication(overrides = {}) {
   registry.registerRoutes(router, context);
   registry.registerSubscriptions(events, context);
   auth.purgeExpired();
+  const stopBackups = config.environment === "test" ? () => {} : startDailyBackups(storage, config, {
+    onSuccess: (file) => audit.record({ action: "backup.daily_created", moduleId: "platform", entityType: "backup",
+      details: { file: path.basename(file) } }),
+    onError: (error) => { log("error", "daily_backup_failed", { error: error?.message || String(error) });
+      audit.record({ action: "backup.daily_failed", moduleId: "platform", entityType: "backup",
+        details: { error: String(error?.message || error).slice(0, 500) } }); }
+  });
 
   const server = http.createServer(async (req, res) => {
     if (await router.handle(req, res)) return;
     if (await registry.handleRequest(req, res, context)) return;
     serveStatic(req, res);
   });
-  return { server, context, close: () => { labMonitorModule.close?.(); storage.close(); } };
+  return { server, context, close: () => { stopBackups(); for (const module of registry.modules) module.close?.(); storage.close(); } };
 }
 
 function serveStatic(req, res) {

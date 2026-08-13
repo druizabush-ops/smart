@@ -42,9 +42,34 @@ export const visitsModule = {
       const repository = new VisitsRepository(context.storage);
       return repository.appointmentsByDoctor(input || {});
     },
+    appointmentsForTracking(input, context) {
+      const repository = new VisitsRepository(context.storage);
+      return repository.appointmentsForTracking(input || {});
+    },
+    refreshAppointment(input, context) {
+      const repository = new VisitsRepository(context.storage);
+      const service = new VisitsService({ storage: context.storage, repository, audit: context.audit, events: context.events,
+        registry: context.registry, platform: context.platform });
+      return service.refreshAppointment(input || {}, context);
+    },
+    catalogDoctors(input, context) {
+      const repository = new VisitsRepository(context.storage);
+      const service = new VisitsService({ storage: context.storage, repository, registry: context.registry, platform: context.platform });
+      return service.catalogDoctors();
+    },
+    catalogServices(input, context) {
+      const repository = new VisitsRepository(context.storage);
+      const service = new VisitsService({ storage: context.storage, repository, registry: context.registry, platform: context.platform });
+      return service.catalogServices();
+    },
     nursingMonthFacts(input, context) {
       const repository = new VisitsRepository(context.storage);
       return repository.nursingMonthFacts(input || {});
+    },
+    profitabilityFacts(input, context) {
+      const repository = new VisitsRepository(context.storage);
+      const service = new VisitsService({ storage: context.storage, repository, registry: context.registry });
+      return service.profitabilityFacts(input || {});
     }
   },
   registerSubscriptions() {}

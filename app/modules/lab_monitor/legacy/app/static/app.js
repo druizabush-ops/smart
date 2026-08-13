@@ -16,17 +16,39 @@ const WEAPON_COLLAPSED_INIT_KEY = "collapsedWeaponGroupsInitialized";
 const SENT_SORT_KEY = "sentSortMode";
 const SENT_SORT_SENT_AT = "sent_at_desc";
 const SENT_SORT_VISIT_DATE = "visit_date_desc";
+const EMAIL_DEFAULT_SUBJECT = "Результаты лабораторных исследований СМАРТ";
+const DEFAULT_DOCUMENT_TITLE = "Мониторинг анализов";
+const DEFAULT_FAVICON_HREF = "/assets/smart-lab-icon.svg";
+const LAB_GROUP_ORDER = [
+  "Заберут сами",
+  "Отправить в первую очередь",
+  "Обрати внимание",
+  "Готово, не отправлено",
+  "Еще не готово",
+  "Готово и отправлено",
+];
+const WEAPON_GROUP_ORDER = [
+  "Просрочено",
+  "Нужно отправить в лабораторию",
+  "Отправили в лабораторию",
+  WEAPON_GIVEN_GROUP,
+];
 const legacyView = localStorage.getItem("labView") || "all";
+const savedSection = localStorage.getItem("labSection");
 const state = {
   config: null,
   visits: [],
   labVisits: [],
   weaponVisits: [],
   status: null,
+  update: null,
   visitsTotal: 0,
-  section: localStorage.getItem("labSection") || (["weapon", "canceled"].includes(legacyView) ? legacyView : "lab"),
+  section: ["lab", "weapon", "canceled"].includes(savedSection)
+    ? savedSection
+    : (["weapon", "canceled"].includes(legacyView) ? legacyView : "lab"),
   labMode: localStorage.getItem("labMode") || (legacyView === "status" ? "status" : "all"),
   sentSortMode: localStorage.getItem(SENT_SORT_KEY) || SENT_SORT_SENT_AT,
+  density: localStorage.getItem("visitDensity") === "compact" ? "compact" : "comfortable",
   expanded: new Set(),
   collapsedGroups: readSet("collapsedLabGroups"),
   collapsedWeaponGroups: readSet(WEAPON_COLLAPSED_GROUPS_KEY),
@@ -35,6 +57,7 @@ const state = {
   lastShownMonitorErrorKey: "",
   lastShownUiErrorKey: "",
   weaponAlertSkipped: false,
+  emailPreviewVisitId: "",
   tutorial: {
     active: false,
     step: 0,
@@ -315,7 +338,23 @@ const els = {
   visits: document.querySelector("#visits"),
   loadMoreVisitsBtn: document.querySelector("#loadMoreVisitsBtn"),
   refreshInfoBtn: document.querySelector("#refreshInfoBtn"),
+  programUpdateBtn: document.querySelector("#programUpdateBtn"),
   settingsBtn: document.querySelector("#settingsBtn"),
+  emailPreviewDialog: document.querySelector("#emailPreviewDialog"),
+  emailPreviewForm: document.querySelector("#emailPreviewForm"),
+  emailPreviewPatient: document.querySelector("#emailPreviewPatient"),
+  emailPreviewTo: document.querySelector("#emailPreviewTo"),
+  emailPreviewSubject: document.querySelector("#emailPreviewSubject"),
+  emailPreviewBody: document.querySelector("#emailPreviewBody"),
+  emailDeliveryStatus: document.querySelector("#emailDeliveryStatus"),
+  sendEmailPreviewBtn: document.querySelector("#sendEmailPreviewBtn"),
+  closeEmailPreview: document.querySelector("#closeEmailPreview"),
+  cancelEmailPreview: document.querySelector("#cancelEmailPreview"),
+  helpBtn: document.querySelector("#helpBtn"),
+  sectionTitle: document.querySelector("#sectionTitle"),
+  sectionSummary: document.querySelector("#sectionSummary"),
+  densityTabs: document.querySelector("#densityTabs"),
+  activeFilters: document.querySelector("#activeFilters"),
   settingsDialog: document.querySelector("#settingsDialog"),
   settingsForm: document.querySelector("#settingsForm"),
   closeSettings: document.querySelector("#closeSettings"),
@@ -341,6 +380,7 @@ const els = {
   disableAutostartBtn: document.querySelector("#disableAutostartBtn"),
   autostartResult: document.querySelector("#autostartResult"),
   refreshDiagnosticsBtn: document.querySelector("#refreshDiagnosticsBtn"),
+  copyDiagnosticsBtn: document.querySelector("#copyDiagnosticsBtn"),
   diagnosticsResult: document.querySelector("#diagnosticsResult"),
   bulkSentAnchorInput: document.querySelector("#bulkSentAnchorInput"),
   bulkSentPreviewBtn: document.querySelector("#bulkSentPreviewBtn"),
@@ -578,6 +618,18 @@ function fmtDate(value) {
   return date.toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
 }
 
+function relativeTime(value, fallback = "") {
+  const date = parseVisitDate(value);
+  if (!date) return fallback;
+  const minutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000));
+  if (minutes < 1) return "только что";
+  if (minutes < 60) return `${minutes} мин назад`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} ч назад`;
+  const days = Math.floor(hours / 24);
+  return `${days} дн. назад`;
+}
+
 function fmtDateOnly(value) {
   if (!value) return "-";
   const date = new Date(value);
@@ -680,6 +732,10 @@ function isSent(visit) {
   );
 }
 
+function isClinicPickupPending(visit) {
+  return Boolean(visit.clinicPickupAt && !visit.receivedInClinicAt && !visit.manualSentAt && !visit.printedAt);
+}
+
 function visitSentAt(visit) {
   return (
     visit.firstSentAt ||
@@ -748,6 +804,7 @@ function renderStatItems(stats) {
   const items = [
     ["Гемотест", stats.ready + stats.pending || 0],
     ["Готово к отправке", stats.readyUnsent || 0],
+    ["Заберут сами", stats.clinicPickup || 0],
     ["Обрати внимание", stats.labAttention || 0],
     ["Оружие", stats.weapon || 0],
     ["Отмененные", stats.canceled || 0],
@@ -762,10 +819,25 @@ function setSyncState() {
   if (!els.syncState) return;
   const monitor = state.status?.monitor || {};
   const stats = state.status?.stats || {};
-  const load = stats.visitLoad;
-  const loadedText = load ? `Визиты: с ${load.rangeFrom} по сегодня (${load.rangeTo})` : "Визиты еще не загружены";
-  const syncText = stats.lastSyncAt ? `статусы: ${fmtDate(stats.lastSyncAt)}` : "статусы еще не проверялись";
-  els.syncState.textContent = monitor.running ? "Выполняется операция..." : `${loadedText}; ${syncText}`;
+  const task = monitor.currentTask || monitor.task || {};
+  const lastSync = stats.lastSyncAt || stats.lastSuccessfulSyncAt;
+  const hasError = Boolean(monitor.lastError);
+  els.syncState.classList.toggle("running", Boolean(monitor.running));
+  els.syncState.classList.toggle("failed", hasError && !monitor.running);
+  if (monitor.running) {
+    const progress = task.total ? `, ${Number(task.completed || 0)} из ${Number(task.total)}` : "";
+    els.syncState.lastElementChild.textContent = `${task.label || task.name || "Обновляем данные"}${progress}`;
+    return;
+  }
+  if (hasError) {
+    els.syncState.lastElementChild.textContent = "Синхронизация не завершена";
+    els.syncState.title = String(monitor.lastError);
+    return;
+  }
+  els.syncState.lastElementChild.textContent = lastSync
+    ? `Синхронизировано ${relativeTime(lastSync)}`
+    : "Ожидается первая синхронизация";
+  els.syncState.title = lastSync ? `Последняя синхронизация: ${fmtDate(lastSync)}` : "";
 }
 
 function renderStats() {
@@ -794,7 +866,8 @@ function statusLabel(visit) {
   }
   if (visit.noGemotestRequestSkippedAt || visit.resultStatus === "skipped_no_gemotest_request") return "Без заявки в Гемотест";
   if (visit.labSendOverdue) return "Отправить в первую очередь";
-  if (visit.printedAt) return "Получено в клинике";
+  if (visit.receivedInClinicAt || visit.printedAt) return "Выдано в клинике";
+  if (isClinicPickupPending(visit)) return "Готово, заберут в клинике";
   if (visit.manualSentAt) return "Отправлено вручную";
   if (visit.ready && isSent(visit)) return "Готово и отправлено";
   if (visit.ready) return "Готово, не отправлено";
@@ -807,6 +880,7 @@ function statusLabel(visit) {
 
 function statusClass(visit) {
   if (visit.isCanceled) return "canceled";
+  if (isClinicPickupPending(visit)) return "pickup";
   if (visit.noGemotestRequestSkippedAt || visit.resultStatus === "skipped_no_gemotest_request") return "sent";
   if (visit.weaponSendOverdue || visit.weaponGiveOverdue || visit.labSendOverdue) return "danger";
   if (visit.isWeapon) return "weapon";
@@ -863,6 +937,32 @@ function phoneDetailRow(phone) {
   `;
 }
 
+function visitTimelineHtml(visit) {
+  const events = [
+    [visit.dateCreated || visit.timeStart, "Визит создан"],
+    [visit.rawInternalDetailLoadedAt, "Данные заявки получены"],
+    [visit.resultReadyAt, "Результат готов и PDF получен"],
+    [visit.emailSentAt, "Отправлен по Email"],
+    [visit.messengerPdfCopiedAt || visit.messengerOpenedAt, "Подготовлен к отправке через MAX"],
+    [visit.clinicPickupAt, "Назначен самовывоз из клиники"],
+    [visit.receivedInClinicAt, "Выдан пациенту в клинике"],
+    [visit.printedAt, "Распечатан / получен в клинике"],
+    [visit.receivedInClinicAt ? null : visit.manualSentAt, "Отправка подтверждена вручную"],
+    [visit.noGemotestRequestSkippedAt, "Закрыт без заявки в Гемотест"],
+  ]
+    .filter(([at]) => at)
+    .sort((a, b) => dateTimeValue(a[0]) - dateTimeValue(b[0]));
+  if (!events.length) return "";
+  return `
+    <section class="detail-card timeline-card">
+      <h3>История визита</h3>
+      <ol class="visit-timeline">
+        ${events.map(([at, label]) => `<li><span>${escapeHtml(label)}</span><time>${escapeHtml(fmtDate(at))}</time></li>`).join("")}
+      </ol>
+    </section>
+  `;
+}
+
 function regularVisitDetailsHtml(visit, meta) {
   const services = serviceNames(visit);
   const storage = storageLabel(visit);
@@ -889,8 +989,9 @@ function regularVisitDetailsHtml(visit, meta) {
             : ""
         }
         ${meta.sent ? detailRow("Первая отправка", fmtDate(meta.firstSentAt)) : ""}
-        ${visit.printedAt ? detailRow("Получено в клинике", fmtDate(visit.printedAt)) : ""}
-        ${visit.manualSentAt && !meta.skippedNoGemotest ? detailRow("Отправлено вручную", fmtDate(visit.manualSentAt)) : ""}
+        ${visit.clinicPickupAt ? detailRow("Самовывоз из клиники", fmtDate(visit.clinicPickupAt)) : ""}
+        ${visit.receivedInClinicAt || visit.printedAt ? detailRow("Выдано в клинике", fmtDate(visit.receivedInClinicAt || visit.printedAt)) : ""}
+        ${visit.manualSentAt && !visit.receivedInClinicAt && !meta.skippedNoGemotest ? detailRow("Отправлено вручную", fmtDate(visit.manualSentAt)) : ""}
         ${meta.skippedNoGemotest ? detailRow("Пометка", visit.noGemotestRequestSkipNote || "Без заявки в Гемотест") : ""}
         ${visibleStorage ? detailRow("PDF", visibleStorage) : ""}
         ${visit.lastError ? `<div class="detail-note">Пояснение: ${escapeHtml(visit.lastError)}</div>` : ""}
@@ -900,12 +1001,154 @@ function regularVisitDetailsHtml(visit, meta) {
           ? `<section class="detail-card services-card"><h3>Исследования</h3><ol class="service-list">${services.map((service) => `<li>${escapeHtml(service)}</li>`).join("")}</ol></section>`
           : ""
       }
+      ${visitTimelineHtml(visit)}
     </div>
   `;
 }
 
+function statusReason(visit) {
+  if (visit.isCanceled) {
+    return `Отменён в МИС${visit.updatedLocalAt ? ` · обновлено ${relativeTime(visit.updatedLocalAt)}` : ""}`;
+  }
+  if (visit.isWeapon) {
+    if (visit.weaponSendOverdue) {
+      return `Материал не отправлен · срок ${state.config?.weaponSendDeadlineDays || 2} дн. превышен`;
+    }
+    if (visit.weaponGiveOverdue) {
+      return `Результат не выдан · срок ${state.config?.weaponGiveDeadlineDays || 7} дн. превышен`;
+    }
+    if (visit.weaponGivenToPatientAt) return `Выдан пациенту ${relativeTime(visit.weaponGivenToPatientAt)}`;
+    if (visit.weaponSentToLabAt) return `Материал отправлен ${relativeTime(visit.weaponSentToLabAt)}`;
+    return "Ожидает отправки материала";
+  }
+  if (visit.noGemotestRequestSkippedAt || visit.resultStatus === "skipped_no_gemotest_request") {
+    return "Завершён вручную без лабораторной заявки";
+  }
+  if (isClinicPickupPending(visit)) return `Пациент придёт за документом · отмечено ${relativeTime(visit.clinicPickupAt)}`;
+  if (visit.ready && isSent(visit)) {
+    const channel = deliveryChannelLabel(visit);
+    return `${channel} · ${fmtDate(visitSentAt(visit))}`;
+  }
+  if (visit.ready) return `PDF получен ${relativeTime(visit.resultReadyAt || visit.lastCheckedAt || visit.updatedLocalAt)}`;
+  if (visit.resultStatus === "needs_patient_key") {
+    const attempts = Number(visit.labRequestLookupAttempts || 0);
+    return `Не найден номер заявки${attempts ? ` после ${attempts} попыток` : ""}`;
+  }
+  if (visit.resultStatus === "error") return visit.lastError || "Последняя проверка завершилась ошибкой";
+  if (visit.labWaitingAttention) {
+    const days = Math.max(1, Number(state.config?.labAttentionDays || 3));
+    return `Ожидается ${relativeTime(visit.dateCreated || visit.timeStart)} · обычный срок ${days} дн. превышен`;
+  }
+  const interval = Math.max(1, Number(state.config?.pollIntervalMinutes || 10));
+  return `Результат ещё не готов · следующая проверка не позднее чем через ${interval} мин`;
+}
+
+function deliveryChannelLabel(visit) {
+  if (visit.emailSentAt) return "Email";
+  if (visit.messengerPdfCopiedAt || visit.messengerOpenedAt) return "MAX";
+  if (visit.receivedInClinicAt || visit.printedAt) return "Клиника";
+  if (visit.manualSentAt) return "Вручную";
+  if (visit.noGemotestRequestSkippedAt || visit.resultStatus === "skipped_no_gemotest_request") return "Без заявки";
+  return "Вручную";
+}
+
+function shortStatusLabel(visit) {
+  if (visit.isCanceled) return "Отменён";
+  if (isClinicPickupPending(visit)) return "Заберут сами";
+  if (visit.labSendOverdue) return "Срочно отправить";
+  if (visit.labWaitingAttention || visit.resultStatus === "error" || visit.resultStatus === "needs_patient_key") return "Нужна проверка";
+  if (visit.ready && isSent(visit)) return `Отправлено: ${deliveryChannelLabel(visit)}`;
+  if (visit.ready) return "Готов к отправке";
+  return "Ожидается";
+}
+
+function regularActionsHtml(visit, options) {
+  const { resultDisabled, sent, canSkipNoGemotest } = options;
+  if (visit.isCanceled) {
+    return `<button type="button" class="secondary-action" data-action="open-details" data-id="${escapeHtml(visit.id)}">Открыть детали</button>`;
+  }
+  if (!visit.ready || resultDisabled) {
+    return `
+      <button type="button" class="primary-action" data-action="open-details" data-id="${escapeHtml(visit.id)}">Проверить детали</button>
+      ${canSkipNoGemotest ? `<button data-action="skip-no-gemotest" data-id="${escapeHtml(visit.id)}">Пропустить</button>` : ""}
+    `;
+  }
+  if (state.density === "compact") {
+    return expandedActionsHtml(visit, { sent, canSkipNoGemotest });
+  }
+  if (isClinicPickupPending(visit)) {
+    return `
+      <button class="primary-action" data-action="print" data-id="${escapeHtml(visit.id)}">Распечатать для выдачи</button>
+      <details class="action-menu"><summary aria-label="Другие действия">Ещё</summary>
+        <div class="action-popover">
+          <button data-action="download" data-id="${escapeHtml(visit.id)}">Открыть PDF</button>
+          <button data-action="manual-sent" data-id="${escapeHtml(visit.id)}">Отметить выданным</button>
+        </div>
+      </details>
+    `;
+  }
+  if (sent) {
+    return `
+      <details class="action-menu send-menu"><summary class="primary-action">Отправить повторно</summary>
+        <div class="action-popover">
+          <button data-action="email" data-id="${escapeHtml(visit.id)}">Отправить по Email</button>
+          <button data-action="max" data-id="${escapeHtml(visit.id)}">Отправить через MAX</button>
+        </div>
+      </details>
+      <button type="button" class="primary-action secondary-action" data-action="open-details" data-id="${escapeHtml(visit.id)}">Открыть историю</button>
+      <details class="action-menu"><summary aria-label="Документ">Документ</summary>
+        <div class="action-popover">
+          <button data-action="download" data-id="${escapeHtml(visit.id)}">Открыть PDF</button>
+          <button data-action="print" data-id="${escapeHtml(visit.id)}">Печать</button>
+        </div>
+      </details>
+    `;
+  }
+  return `
+    <details class="action-menu send-menu"><summary class="primary-action">Отправить результат</summary>
+      <div class="action-popover">
+        <button data-action="email" data-id="${escapeHtml(visit.id)}">Отправить по Email</button>
+        <button data-action="max" data-id="${escapeHtml(visit.id)}">Отправить через MAX</button>
+      </div>
+    </details>
+    <details class="action-menu"><summary aria-label="Документ">Документ</summary>
+      <div class="action-popover">
+        <button data-action="download" data-id="${escapeHtml(visit.id)}">Открыть PDF</button>
+        <button data-action="print" data-id="${escapeHtml(visit.id)}">Печать</button>
+      </div>
+    </details>
+    <details class="action-menu"><summary aria-label="Другие действия">Ещё</summary>
+      <div class="action-popover action-popover-right">
+        <button data-action="manual-sent" data-id="${escapeHtml(visit.id)}">Отметить отправленным</button>
+        <button data-action="clinic-pickup" data-id="${escapeHtml(visit.id)}">Пациент заберёт сам</button>
+      </div>
+    </details>
+  `;
+}
+
+function expandedActionsHtml(visit, options) {
+  const { sent, canSkipNoGemotest } = options;
+  return `
+    ${actionIconButton("email", visit.id, "Email", "gmail")}
+    ${actionIconButton("max", visit.id, "MAX", "max")}
+    ${actionIconButton("download", visit.id, "PDF", "pdf")}
+    ${actionIconButton("print", visit.id, "Печать", "print")}
+    ${
+      sent
+        ? `<button class="secondary-action" data-action="open-details" data-id="${escapeHtml(visit.id)}">История</button>`
+        : isClinicPickupPending(visit)
+          ? `<button data-action="manual-sent" data-id="${escapeHtml(visit.id)}">Выдано</button>`
+          : `
+            <button data-action="manual-sent" data-id="${escapeHtml(visit.id)}">Отправлено</button>
+            <button data-action="clinic-pickup" data-id="${escapeHtml(visit.id)}">Заберёт сам</button>
+          `
+    }
+    ${canSkipNoGemotest ? `<button data-action="skip-no-gemotest" data-id="${escapeHtml(visit.id)}">Пропустить</button>` : ""}
+  `;
+}
+
 function analysisUpdateKey(visit) {
-  if (visit.isWeapon || visit.isCanceled) return "";
+  if (visit.isWeapon || visit.isCanceled || isClinicPickupPending(visit)) return "";
   const important = visit.ready && !isSent(visit) || visit.labWaitingAttention || visit.labSendOverdue || visit.resultStatus === "error";
   if (!important) return "";
   return [
@@ -921,7 +1164,7 @@ function analysisUpdateKey(visit) {
 }
 
 function readyResultNotificationKey(visit) {
-  if (visit.isWeapon || visit.isCanceled || !visit.ready || isSent(visit)) return "";
+  if (visit.isWeapon || visit.isCanceled || isClinicPickupPending(visit) || !visit.ready || isSent(visit)) return "";
   return [
     visit.id,
     "ready",
@@ -938,6 +1181,30 @@ function updateUnseenLabUpdates() {
   state.unseenReadyResultKeys = new Set(
     state.labVisits.map(readyResultNotificationKey).filter((key) => key && !seenReady.has(key)),
   );
+  updateTabNotificationIndicator();
+}
+
+function unreadFaviconDataUrl(count) {
+  const label = count > 99 ? "99+" : String(count);
+  const fontSize = label.length > 2 ? 15 : label.length > 1 ? 18 : 22;
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+      <rect width="64" height="64" rx="14" fill="#f6f7f9"/>
+      <circle cx="27" cy="35" r="23" fill="#0f8a5f"/>
+      <path d="M19 20h17v5h-4v11l7 10H16l7-10V25h-4z" fill="#fff"/>
+      <circle cx="47" cy="17" r="16" fill="#dc2626" stroke="#fff" stroke-width="4"/>
+      <text x="47" y="23" text-anchor="middle" fill="#fff" font-family="Arial,sans-serif" font-size="${fontSize}" font-weight="800">${label}</text>
+    </svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+function updateTabNotificationIndicator() {
+  const count = state.unseenReadyResultKeys.size;
+  const favicon = document.querySelector("#appFavicon");
+  if (favicon) favicon.href = count > 0 ? unreadFaviconDataUrl(count) : DEFAULT_FAVICON_HREF;
+  document.title = count > 0
+    ? `● (${count}) Новые результаты — SMART`
+    : DEFAULT_DOCUMENT_TITLE;
 }
 
 function markVisibleLabUpdatesSeen() {
@@ -1014,16 +1281,12 @@ function regularVisitCard(visit) {
       <div class="visit-main">
         <div class="patient">
           <strong>${escapeHtml(visit.patientName || "Пациент без ФИО")}</strong>
+          <span class="status-reason">${escapeHtml(statusReason(visit))}</span>
         </div>
-        <span class="created-at">Создан: ${escapeHtml(fmtDate(visit.dateCreated || visit.timeStart))}</span>
-        <span class="badge ${cls}">${escapeHtml(statusLabel(visit))}</span>
+        <span class="created-at"><small>Визит</small>${escapeHtml(fmtDate(visit.dateCreated || visit.timeStart))}</span>
+        <span class="badge ${cls}" title="${escapeHtml(statusLabel(visit))}">${escapeHtml(shortStatusLabel(visit))}</span>
         <div class="actions">
-          ${actionIconButton("email", visit.id, "Email", "gmail", resultDisabled)}
-          ${actionIconButton("max", visit.id, "MAX", "max", resultDisabled)}
-          ${actionIconButton("download", visit.id, "PDF", "pdf", resultDisabled)}
-          ${actionIconButton("print", visit.id, "Печать", "print", resultDisabled)}
-          <button ${resultDisabled} data-action="manual-sent" data-id="${escapeHtml(visit.id)}">Отправлено</button>
-          ${canSkipNoGemotest ? `<button data-action="skip-no-gemotest" data-id="${escapeHtml(visit.id)}">Пропустить</button>` : ""}
+          ${regularActionsHtml(visit, { resultDisabled: !canUseResultPdf, sent, canSkipNoGemotest })}
         </div>
       </div>
       ${regularVisitDetailsHtml(visit, { labRequestNumber, invoiceNumbers, invoiceIds, sent, firstSentAt, skippedNoGemotest, cls })}
@@ -1045,13 +1308,14 @@ function weaponVisitCard(visit) {
       <div class="visit-main">
         <div class="patient">
           <strong>${escapeHtml(visit.patientName || "Пациент без ФИО")}</strong>
+          <span class="status-reason">${escapeHtml(statusReason(visit))}</span>
         </div>
-        <span class="created-at">Биоматериал: ${escapeHtml(fmtDate(biomaterialDate))}</span>
+        <span class="created-at"><small>Биоматериал</small>${escapeHtml(fmtDate(biomaterialDate))}</span>
         <span class="badge ${cls}">${escapeHtml(statusLabel(visit))}</span>
       </div>
       <div class="weapon-quick-fields">
-        <label>В лабораторию<input data-field="weaponSentToLabAt" type="datetime-local" value="${escapeHtml(toDateTimeInput(visit.weaponSentToLabAt))}" /></label>
-        <label>Клиенту<input data-field="weaponGivenToPatientAt" type="datetime-local" value="${escapeHtml(toDateTimeInput(visit.weaponGivenToPatientAt))}" /></label>
+        <label>Материал отправлен в лабораторию<input data-field="weaponSentToLabAt" type="datetime-local" value="${escapeHtml(toDateTimeInput(visit.weaponSentToLabAt))}" /></label>
+        <label>Результат выдан пациенту<input data-field="weaponGivenToPatientAt" type="datetime-local" value="${escapeHtml(toDateTimeInput(visit.weaponGivenToPatientAt))}" /></label>
       </div>
       <div class="visit-details">
         <div class="meta">${visitMeta(visit)}</div>
@@ -1074,6 +1338,7 @@ function groupTitle(visit) {
   if (visit.isCanceled) return "Отмененные";
   if (visit.labSendOverdue) return "Отправить в первую очередь";
   if (visit.labWaitingAttention) return "Обрати внимание";
+  if (isClinicPickupPending(visit)) return "Заберут сами";
   if (visit.ready && !isSent(visit)) return "Готово, не отправлено";
   if (!visit.ready) return "Еще не готово";
   return "Готово и отправлено";
@@ -1086,8 +1351,8 @@ function weaponGroupTitle(visit) {
   return WEAPON_GIVEN_GROUP;
 }
 
-function groupedVisits(visits, titleForVisit) {
-  const groups = [];
+function groupedVisits(visits, titleForVisit, fixedOrder = []) {
+  const groups = fixedOrder.map((title) => ({ title, visits: [] }));
   for (const visit of visits) {
     const title = titleForVisit(visit);
     let group = groups.find((item) => item.title === title);
@@ -1125,18 +1390,32 @@ function groupHtml(groups, collapsedSet, groupType = "lab") {
           <span>${escapeHtml(group.title)}</span>
           <small>${group.visits.length}</small>
         </div>
-        ${collapsed ? "" : group.visits.map(visitCard).join("")}
+        ${
+          collapsed
+            ? ""
+            : group.visits.length
+              ? group.visits.map(visitCard).join("")
+              : `<div class="group-empty">В этой группе пока пусто</div>`
+        }
       `;
     })
     .join("");
 }
 
 function renderStatusGroups(visits = state.visits) {
-  els.visits.innerHTML = groupHtml(sortStatusGroups(groupedVisits(visits, groupTitle)), state.collapsedGroups, "lab");
+  els.visits.innerHTML = groupHtml(
+    sortStatusGroups(groupedVisits(visits, groupTitle, LAB_GROUP_ORDER)),
+    state.collapsedGroups,
+    "lab",
+  );
 }
 
 function renderWeaponGroups(visits = state.visits) {
-  els.visits.innerHTML = groupHtml(groupedVisits(visits, weaponGroupTitle), state.collapsedWeaponGroups, "weapon");
+  els.visits.innerHTML = groupHtml(
+    groupedVisits(visits, weaponGroupTitle, WEAPON_GROUP_ORDER),
+    state.collapsedWeaponGroups,
+    "weapon",
+  );
 }
 
 function renderPagination() {
@@ -1200,7 +1479,7 @@ function renderTutorialPanel() {
   `;
   els.tutorialPrevBtn.disabled = state.tutorial.step === 0;
   els.tutorialNextBtn.hidden = state.tutorial.step === TUTORIAL_STEPS.length - 1;
-  els.tutorialFinishBtn.textContent = state.tutorial.step === TUTORIAL_STEPS.length - 1 ? "Готово" : "Завершить";
+  els.tutorialFinishBtn.textContent = state.tutorial.step === TUTORIAL_STEPS.length - 1 ? "Готово" : "Пропустить";
 }
 
 function positionTutorialHighlight() {
@@ -1304,7 +1583,12 @@ function queryString(view = currentView()) {
   const params = new URLSearchParams();
   params.set("view", view);
   if (view !== "canceled") params.set("hideCanceled", "true");
-  if (els.searchInput.value.trim()) params.set("q", els.searchInput.value.trim());
+  const search = els.searchInput.value.trim();
+  if (search) {
+    const digits = search.replace(/\D/g, "");
+    if (digits.length >= 6 && digits.length >= search.replace(/\s/g, "").length * 0.55) params.set("phone", search);
+    else params.set("q", search);
+  }
   if (els.phoneInput.value.trim()) params.set("phone", els.phoneInput.value.trim());
   const applyPeriod = view !== "weapon";
   if (applyPeriod && els.periodFilter.value) params.set("period", els.periodFilter.value);
@@ -1322,7 +1606,12 @@ function queryString(view = currentView()) {
 
 function statsQueryString() {
   const params = new URLSearchParams();
-  if (els.searchInput.value.trim()) params.set("q", els.searchInput.value.trim());
+  const search = els.searchInput.value.trim();
+  if (search) {
+    const digits = search.replace(/\D/g, "");
+    if (digits.length >= 6 && digits.length >= search.replace(/\s/g, "").length * 0.55) params.set("phone", search);
+    else params.set("q", search);
+  }
   if (els.phoneInput.value.trim()) params.set("phone", els.phoneInput.value.trim());
   if (els.periodFilter.value) params.set("period", els.periodFilter.value);
   if (els.periodFilter.value === "smart_days") {
@@ -1391,6 +1680,22 @@ function updatePeriodInputs() {
     els.periodHint.textContent = description;
     els.periodHint.classList.toggle("visible", Boolean(description));
   }
+  renderActiveFilters();
+}
+
+function renderActiveFilters() {
+  if (!els.activeFilters) return;
+  const chips = [];
+  const search = els.searchInput.value.trim();
+  if (search) chips.push(`<button type="button" data-clear-filter="search">Поиск: ${escapeHtml(search)} <span>×</span></button>`);
+  if (els.periodFilter.value) {
+    const label = els.periodFilter.selectedOptions?.[0]?.textContent || "Период";
+    const suffix = els.periodFilter.value === "smart_days" ? `: ${smartPeriodDays()} дн.` : "";
+    chips.push(`<button type="button" data-clear-filter="period">${escapeHtml(label + suffix)} <span>×</span></button>`);
+  }
+  els.activeFilters.innerHTML = chips.length
+    ? `${chips.join("")}<button type="button" class="clear-all-filters" data-clear-filter="all">Сбросить всё</button>`
+    : "";
 }
 
 function savePeriodFilters() {
@@ -1419,6 +1724,20 @@ function updateNavigation() {
     button.classList.toggle("has-unseen", !state.tutorial.active && section === "lab" && state.unseenLabUpdateKeys.size > 0);
   }
 
+  const labCount = (state.labVisits || []).filter(
+    (visit) => !visit.isCanceled && !visit.isWeapon && !isClinicPickupPending(visit) && !isSent(visit),
+  ).length;
+  const weaponCount = (state.weaponVisits || []).filter(
+    (visit) => !visit.isCanceled && !visit.weaponGivenToPatientAt,
+  ).length;
+  for (const badge of els.sidebarNav.querySelectorAll("[data-nav-count]")) {
+    const value = badge.dataset.navCount === "lab" ? labCount : weaponCount;
+    badge.textContent = String(value);
+    badge.hidden = value <= 0;
+    badge.classList.toggle("danger", badge.dataset.navCount === "weapon" ? hasWeaponDanger : hasLabDanger);
+    badge.title = badge.classList.contains("danger") ? "Есть просроченные задачи" : "Незавершённые задачи";
+  }
+
   for (const button of els.modeTabs.querySelectorAll("[data-mode]")) {
     button.classList.toggle("active", button.dataset.mode === activeLabMode);
   }
@@ -1428,6 +1747,18 @@ function updateNavigation() {
   els.modeTabs.classList.remove("hidden");
   els.sentSortControl?.classList.toggle("hidden", !(activeSection === "lab" && activeLabMode === "status"));
   els.tutorialBtn?.classList.toggle("active", state.tutorial.active);
+  document.body.classList.toggle("compact-density", state.density === "compact");
+  for (const button of els.densityTabs?.querySelectorAll("[data-density]") || []) {
+    button.classList.toggle("active", button.dataset.density === state.density);
+  }
+  const sectionCopy = {
+    lab: ["Лабораторные результаты", "Приоритеты, готовность и доставка результатов"],
+    weapon: ["Контроль оружейных анализов", "Отправка материала в лабораторию и выдача результата пациенту"],
+    canceled: ["Архив отменённых визитов", "Отменённые записи сохранены для проверки истории"],
+  };
+  const [title, summary] = sectionCopy[activeSection] || sectionCopy.lab;
+  if (els.sectionTitle) els.sectionTitle.textContent = title;
+  if (els.sectionSummary) els.sectionSummary.textContent = summary;
 }
 
 async function load() {
@@ -1441,6 +1772,7 @@ async function load() {
   const dashboard = await api(`/api/dashboard?${params.toString()}`);
   state.config = dashboard.config;
   state.status = { now: dashboard.now, monitor: dashboard.monitor, stats: dashboard.stats };
+  state.update = dashboard.update || state.update;
   state.visits = dashboard.visits || [];
   state.visitsTotal = Number(dashboard.visitsTotal || state.visits.length);
   state.labVisits = dashboard.labVisits || state.visits;
@@ -1448,6 +1780,7 @@ async function load() {
   showMonitorErrorIfNeeded();
   updateUnseenLabUpdates();
   setSyncState();
+  renderProgramUpdateState();
   renderStats();
   renderVisits();
   markVisibleLabUpdatesSeen();
@@ -1456,6 +1789,93 @@ async function load() {
   notifyReadyResultsExtension();
   if (state.tutorial.active) updateTutorialFrame(false);
   else maybeShowWeaponAlert();
+}
+
+function renderProgramUpdateState() {
+  const button = els.programUpdateBtn;
+  if (!button) return;
+  const update = state.update || {};
+  button.classList.toggle("available", Boolean(update.available));
+  button.classList.toggle("check-failed", update.status === "error");
+  button.textContent = update.available ? "Доступно обновление" : "Обновить программу";
+  if (update.available) {
+    button.title = `Доступно новых коммитов: ${Number(update.remoteAhead || 1)}. Нажмите для установки.`;
+  } else if (update.checkedAt) {
+    button.title = update.status === "error"
+      ? `Не удалось проверить обновление: ${update.error || "неизвестная ошибка"}`
+      : `Установлена актуальная версия. Проверено: ${fmtDate(update.checkedAt)}`;
+  }
+}
+
+function waitForProgramRestart() {
+  window.setTimeout(() => {
+    const deadline = Date.now() + 120000;
+    const timer = window.setInterval(async () => {
+      if (Date.now() > deadline) {
+        window.clearInterval(timer);
+        window.location.reload();
+        return;
+      }
+      try {
+        const response = await fetch("/api/health/live", { cache: "no-store" });
+        if (response.ok) {
+          window.clearInterval(timer);
+          window.location.reload();
+        }
+      } catch {}
+    }, 2000);
+  }, 4000);
+}
+
+async function checkAndInstallProgramUpdate() {
+  const button = els.programUpdateBtn;
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = "Проверяю…";
+  try {
+    const update = await api("/api/update/check", { method: "POST", body: "{}" });
+    state.update = update;
+    renderProgramUpdateState();
+    if (!update.available) {
+      if (update.status === "diverged") {
+        window.alert("Автоматическое обновление остановлено: локальная версия разошлась с main. Нужна проверка разработчика.");
+      } else if (update.status === "local_ahead") {
+        window.alert("На этом компьютере установлена локальная версия новее main. Обновление не требуется.");
+      } else {
+        window.alert("Установлена актуальная версия программы.");
+      }
+      return;
+    }
+
+    const ok = window.confirm(
+      `Доступно обновление программы (${update.remoteAhead} нов. комм.).\n\nПеред установкой будет создана резервная копия базы и настроек. Статусы карточек, история действий и PDF сохранятся. Установить обновление сейчас?`,
+    );
+    if (!ok) return;
+
+    button.textContent = "Устанавливаю…";
+    const result = await api("/api/update/install", { method: "POST", body: "{}" });
+    if (!result.installed) {
+      state.update = result.update;
+      renderProgramUpdateState();
+      window.alert("Актуальная версия уже установлена.");
+      return;
+    }
+    button.textContent = result.restarting ? "Перезапуск…" : "Обновлено";
+    const backup = result.backup?.path ? `\n\nРезервная копия: ${result.backup.path}` : "";
+    window.alert(`Обновление установлено.${backup}${result.restarting ? "\n\nПрограмма сейчас автоматически перезапустится." : "\n\nПерезапустите программу."}`);
+    if (result.restarting) waitForProgramRestart();
+  } catch (error) {
+    showErrorDialog(error, "Обновление программы");
+  } finally {
+    if (!state.update?.available) {
+      button.disabled = false;
+      renderProgramUpdateState();
+    } else {
+      button.disabled = false;
+      button.textContent = original;
+      renderProgramUpdateState();
+    }
+  }
 }
 
 async function loadMoreVisits() {
@@ -1692,13 +2112,25 @@ async function refreshDiagnostics() {
   const info = await api("/api/diagnostics");
   const statusText = info.status === "ok" ? "Работает нормально" : info.status === "degraded" ? "Требует внимания" : "Ошибка";
   els.diagnosticsResult.innerHTML = `
-    <strong>${escapeHtml(statusText)}</strong>
-    <div>Хранилище: ${escapeHtml(info.storage?.engine || "-")} · ${Number(info.storage?.visits || 0)} визитов</div>
-    <div>База: ${escapeHtml(formatBytes(info.storage?.databaseBytes))} · свободно ${escapeHtml(formatBytes(info.freeDiskBytes))}</div>
-    <div>Последняя синхронизация: ${escapeHtml(fmtDate(info.lastSuccessfulSyncAt))}</div>
-    <div>Монитор: ${info.monitor?.active ? "активен" : "остановлен"}${info.monitor?.running ? ", выполняется обновление" : ""}</div>
+    <div class="diagnostics-summary ${escapeHtml(info.status || "")}"><span class="health-dot"></span><strong>${escapeHtml(statusText)}</strong></div>
+    <div class="health-row"><span>Сервер</span><strong>Работает</strong></div>
+    <div class="health-row"><span>База данных</span><strong>${escapeHtml(info.storage?.engine || "-")} · ${Number(info.storage?.visits || 0)} визитов</strong></div>
+    <div class="health-row"><span>Размер базы</span><strong>${escapeHtml(formatBytes(info.storage?.databaseBytes))}</strong></div>
+    <div class="health-row"><span>Фоновый монитор</span><strong>${info.monitor?.active ? "Активен" : "Остановлен"}${info.monitor?.running ? " · обновление" : ""}</strong></div>
+    <div class="health-row"><span>Последняя синхронизация</span><strong>${escapeHtml(fmtDate(info.lastSuccessfulSyncAt))}</strong></div>
+    <div class="health-row"><span>Свободно на диске</span><strong>${escapeHtml(formatBytes(info.freeDiskBytes))}</strong></div>
     ${info.monitor?.lastError ? `<div class="error">${escapeHtml(info.monitor.lastError)}</div>` : ""}
   `;
+  els.diagnosticsResult.dataset.report = [
+    `SMART Лаборатория — диагностика ${fmtDate(new Date())}`,
+    `Состояние: ${statusText}`,
+    `Сервер: работает`,
+    `База: ${info.storage?.engine || "-"}, ${Number(info.storage?.visits || 0)} визитов, ${formatBytes(info.storage?.databaseBytes)}`,
+    `Монитор: ${info.monitor?.active ? "активен" : "остановлен"}${info.monitor?.running ? ", выполняется обновление" : ""}`,
+    `Последняя синхронизация: ${fmtDate(info.lastSuccessfulSyncAt)}`,
+    `Свободно на диске: ${formatBytes(info.freeDiskBytes)}`,
+    info.monitor?.lastError ? `Ошибка: ${info.monitor.lastError}` : "",
+  ].filter(Boolean).join("\n");
 }
 
 async function setAutostart(enabled) {
@@ -1818,20 +2250,71 @@ function analyzeEmail(value) {
 
 async function sendEmail(id) {
   const visit = state.visits.find((item) => String(item.id) === String(id));
-  const to = window.prompt("Email получателя", visit?.patientEmail || "");
-  if (!to) return;
-  const check = analyzeEmail(to);
+  if (!visit) throw new Error("Визит не найден");
+  state.emailPreviewVisitId = String(id);
+  els.emailPreviewPatient.textContent = visit.patientName || "Пациент без ФИО";
+  els.emailPreviewTo.value = visit.patientEmail || "";
+  els.emailPreviewSubject.value = EMAIL_DEFAULT_SUBJECT;
+  els.emailPreviewBody.value =
+    state.config?.defaultEmailBody ||
+    "Здравствуйте! Во вложении результаты лабораторных исследований.";
+  els.emailDeliveryStatus.hidden = true;
+  els.emailDeliveryStatus.className = "email-delivery-status";
+  els.emailDeliveryStatus.textContent = "";
+  els.sendEmailPreviewBtn.disabled = false;
+  els.sendEmailPreviewBtn.textContent = "Отправить письмо";
+  els.emailPreviewDialog.showModal();
+  els.emailPreviewTo.focus();
+}
+
+async function submitEmailPreview() {
+  const id = state.emailPreviewVisitId;
+  if (!id) throw new Error("Не выбран визит для отправки");
+
+  const check = analyzeEmail(els.emailPreviewTo.value);
   if (check.issues.length) {
     const ok = window.confirm(
       `Возможно, email написан с ошибкой:\n\n${check.email}\n\n${check.issues.join("\n")}\n\nОтправить всё равно?`,
     );
     if (!ok) return;
   }
-  await api(`/api/visits/${encodeURIComponent(id)}/email`, {
-    method: "POST",
-    body: JSON.stringify({ to: check.email }),
-  });
-  await load();
+
+  els.sendEmailPreviewBtn.disabled = true;
+  els.sendEmailPreviewBtn.textContent = "Отправляем…";
+  els.emailDeliveryStatus.hidden = false;
+  els.emailDeliveryStatus.className = "email-delivery-status sending";
+  els.emailDeliveryStatus.textContent = "Соединяемся с почтовым сервером и передаём письмо…";
+
+  try {
+    const result = await api(`/api/visits/${encodeURIComponent(id)}/email`, {
+      method: "POST",
+      body: JSON.stringify({
+        to: check.email,
+        subject: els.emailPreviewSubject.value.trim() || EMAIL_DEFAULT_SUBJECT,
+        body: els.emailPreviewBody.value,
+      }),
+    });
+    const accepted = result.emailDelivery?.accepted?.join(", ") || check.email;
+    els.emailDeliveryStatus.className = "email-delivery-status success";
+    els.emailDeliveryStatus.innerHTML = `
+      <strong>✓ Письмо принято почтовым сервером</strong>
+      <span>Получатель: ${escapeHtml(accepted)}</span>
+      <small>Это подтверждает приём сервером. Окончательная доставка зависит от почты получателя.</small>
+    `;
+    els.sendEmailPreviewBtn.textContent = "Отправить повторно";
+    await load();
+  } catch (error) {
+    els.emailDeliveryStatus.className = "email-delivery-status failed";
+    els.emailDeliveryStatus.innerHTML = `
+      <strong>Письмо не отправлено</strong>
+      <span>${escapeHtml(error.message)}</span>
+      <small>Проверьте адрес и повторите отправку. Новый визит останется в «Готово, не отправлено», а просроченный — в «Отправить в первую очередь».</small>
+    `;
+    els.sendEmailPreviewBtn.textContent = "Повторить отправку";
+    await load();
+  } finally {
+    els.sendEmailPreviewBtn.disabled = false;
+  }
 }
 
 function phoneForClipboard(value) {
@@ -1896,11 +2379,31 @@ async function openMax(id) {
 }
 
 async function markManualSent(id) {
-  const ok = window.confirm("Пометить результат как отправленный вручную?");
+  const visit = state.visits.find((item) => String(item.id) === String(id));
+  const pickup = isClinicPickupPending(visit || {});
+  const ok = window.confirm(
+    pickup
+      ? `Подтвердить выдачу результата пациенту?\n\n${visit?.patientName || "Пациент"}\n\nПосле подтверждения визит перейдёт из «Заберут сами» в «Готово и отправлено».`
+      : `Отметить результат как отправленный вручную?\n\n${visit?.patientName || "Пациент"}\n\nПосле подтверждения визит перейдёт в «Готово и отправлено». Используйте это только если документ уже действительно передан.`,
+  );
   if (!ok) return;
   await api(`/api/visits/${encodeURIComponent(id)}/manual-sent`, {
     method: "POST",
     body: "{}",
+  });
+  await load();
+}
+
+async function markClinicPickup(id) {
+  const visit = state.visits.find((item) => String(item.id) === String(id));
+  const patient = visit?.patientName ? `\n\n${visit.patientName}` : "";
+  const ok = window.confirm(
+    `Назначить получение результата в клинике?${patient}\n\nВизит перейдёт в «Заберут сами», исчезнет из срочной отправки, но не будет считаться отправленным.`,
+  );
+  if (!ok) return;
+  await api(`/api/visits/${encodeURIComponent(id)}/clinic-pickup`, {
+    method: "POST",
+    body: JSON.stringify({ note: "Заберёт сам в клинике" }),
   });
   await load();
 }
@@ -2008,7 +2511,7 @@ async function applyBulkSent() {
 document.addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-action]");
   if (!button) {
-    if (event.target.closest("input, select, textarea, label")) return;
+    if (event.target.closest("input, select, textarea, label, details, summary, .actions")) return;
     const group = event.target.closest("[data-action='toggle-group']");
     if (group) {
       const title = group.dataset.group;
@@ -2033,10 +2536,24 @@ document.addEventListener("click", async (event) => {
   }
 
   const id = button.dataset.id;
+  if (button.dataset.action === "set-density") {
+    state.density = button.dataset.density === "compact" ? "compact" : "comfortable";
+    localStorage.setItem("visitDensity", state.density);
+    renderVisits();
+    updateNavigation();
+    return;
+  }
   if (state.tutorial.active && String(id || "").startsWith("DEMO-")) return;
   try {
     if (button.dataset.action === "copy-phone") {
       await copyPhone(button.dataset.phone, button);
+      return;
+    }
+    if (button.dataset.action === "open-details") {
+      const key = String(id);
+      if (state.expanded.has(key)) state.expanded.delete(key);
+      else state.expanded.add(key);
+      renderVisits();
       return;
     }
     if (button.dataset.action === "email") await sendEmail(id);
@@ -2044,6 +2561,7 @@ document.addEventListener("click", async (event) => {
     if (button.dataset.action === "download") window.open(`/lab-monitor-app/api/visits/${encodeURIComponent(id)}/result.pdf`, "_blank");
     if (button.dataset.action === "print") await printPdf(id);
     if (button.dataset.action === "manual-sent") await markManualSent(id);
+    if (button.dataset.action === "clinic-pickup") await markClinicPickup(id);
     if (button.dataset.action === "skip-no-gemotest") await skipNoGemotestRequest(id);
   } catch (error) {
     showErrorDialog(error);
@@ -2068,6 +2586,22 @@ document.addEventListener("change", async (event) => {
 });
 
 els.refreshInfoBtn.addEventListener("click", refreshInformation);
+els.programUpdateBtn?.addEventListener("click", checkAndInstallProgramUpdate);
+els.helpBtn?.addEventListener("click", startTutorial);
+els.activeFilters?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-clear-filter]");
+  if (!button) return;
+  const target = button.dataset.clearFilter;
+  if (target === "search" || target === "all") els.searchInput.value = "";
+  if (target === "period" || target === "all") {
+    els.periodFilter.value = "";
+    els.dateFromInput.value = "";
+    els.dateToInput.value = "";
+  }
+  savePeriodFilters();
+  updatePeriodInputs();
+  load().catch(showErrorDialog);
+});
 els.loadMoreVisitsBtn?.addEventListener("click", () => loadMoreVisits().catch(showErrorDialog));
 els.settingsBtn.addEventListener("click", () => {
   fillSettings();
@@ -2082,6 +2616,12 @@ els.settingsBtn.addEventListener("click", () => {
   refreshDiagnostics().catch((error) => renderInlineError(els.diagnosticsResult, error));
   els.settingsDialog.showModal();
 });
+els.emailPreviewForm?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  submitEmailPreview().catch((error) => showErrorDialog(error, "Не удалось отправить письмо"));
+});
+els.closeEmailPreview?.addEventListener("click", () => els.emailPreviewDialog.close());
+els.cancelEmailPreview?.addEventListener("click", () => els.emailPreviewDialog.close());
 els.closeSettings.addEventListener("click", () => els.settingsDialog.close());
 els.closeErrorDialog.addEventListener("click", () => els.errorDialog.close());
 els.closeWeaponAlertDialog?.addEventListener("click", () => closeWeaponAlert(true));
@@ -2104,6 +2644,17 @@ els.disableAutostartBtn.addEventListener("click", () => setAutostart(false).catc
 els.refreshDiagnosticsBtn?.addEventListener("click", () => refreshDiagnostics().catch((error) => {
   renderInlineError(els.diagnosticsResult, error);
 }));
+els.copyDiagnosticsBtn?.addEventListener("click", async () => {
+  if (!els.diagnosticsResult.dataset.report) await refreshDiagnostics();
+  const report = els.diagnosticsResult.dataset.report || "Диагностический отчёт пока недоступен";
+  try {
+    await navigator.clipboard.writeText(report);
+    els.copyDiagnosticsBtn.textContent = "Отчёт скопирован";
+    window.setTimeout(() => { els.copyDiagnosticsBtn.textContent = "Скопировать отчёт"; }, 1600);
+  } catch {
+    window.prompt("Скопируйте диагностический отчёт", report);
+  }
+});
 els.bulkSentPreviewBtn.addEventListener("click", () => previewBulkSent().catch((error) => {
   renderInlineError(els.bulkSentResult, error);
 }));

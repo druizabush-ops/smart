@@ -94,6 +94,29 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function appointmentLoadRange(config, state, now = new Date()) {
+  const hasLocalVisits = Object.keys(state?.visits || {}).length > 0;
+  if (!hasLocalVisits) {
+    return { ...currentMonthRange(config, now), loadMode: "initial" };
+  }
+
+  const to = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59);
+  const lastLoadAt = new Date(state?.visitLoad?.at || "");
+  const hasValidLastLoad = !Number.isNaN(lastLoadAt.getTime()) && lastLoadAt <= now;
+  const from = hasValidLastLoad
+    ? new Date(lastLoadAt.getFullYear(), lastLoadAt.getMonth(), lastLoadAt.getDate(), 0, 0)
+    : new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0);
+  const overlapDays = hasValidLastLoad ? 2 : Math.min(30, Math.max(1, Number(config.lookbackDays || 14)));
+  from.setDate(from.getDate() - overlapDays);
+  return {
+    from,
+    to,
+    dateFrom: `${formatDate(from)} 00:00`,
+    dateTo: `${formatDate(to)} 23:59`,
+    loadMode: "incremental",
+  };
+}
+
 function extractPatientKey(appointment) {
   const patientData = appointment.patient_data || {};
   return (
@@ -417,13 +440,14 @@ function createMonitor({ store, getClient }) {
 
     const config = store.getConfig();
     const client = getClient();
-    const range = currentMonthRange(config);
+    const range = appointmentLoadRange(config, store.getState());
     const operationStartedAt = Date.now();
     beginTask("loadVisits");
     const summary = {
       runId: `load-${operationStartedAt}-${Math.random().toString(16).slice(2, 8)}`,
       reason,
       mode: "load-visits",
+      loadMode: range.loadMode,
       rangeFrom: range.dateFrom,
       rangeTo: range.dateTo,
       appointments: 0,
@@ -436,6 +460,7 @@ function createMonitor({ store, getClient }) {
       summary.appointments = asArray(appointments).length;
       progressTask("loadVisits", 0, summary.appointments);
 
+      const loadedTrackedIds = [];
       for (const appointment of asArray(appointments)) {
         const visit = normalizeAppointment(appointment, config);
         if (!visit.hasLabRequest) {
@@ -473,13 +498,15 @@ function createMonitor({ store, getClient }) {
           loadedAt: existing?.loadedAt || new Date().toISOString(),
           lastError: existing?.lastError || null,
         });
+        loadedTrackedIds.push(visit.id);
         summary.tracked += 1;
         progressTask("loadVisits", summary.tracked + summary.skipped, summary.appointments);
       }
 
-      const trackedIds = Object.values(store.getState().visits || {})
-        .filter((visit) => visit.hasLabRequest && !isCanceledVisit(visit) && !isWeaponVisit(visit))
-        .map((visit) => visit.id);
+      const trackedIds = unique(loadedTrackedIds).filter((id) => {
+        const visit = store.getVisit(id);
+        return visit?.hasLabRequest && !visit.clinicPickupAt && !isCanceledVisit(visit) && !isWeaponVisit(visit);
+      });
       const serviceChunks = chunks(trackedIds, 80);
       for (let index = 0; index < serviceChunks.length; index += 1) {
         if (index > 0) await sleep(1200);
@@ -543,7 +570,7 @@ function createMonitor({ store, getClient }) {
     tomorrow.setDate(tomorrow.getDate() + 1);
     const dateTo = formatDate(tomorrow);
       const visits = Object.values(store.getState().visits || {}).filter(
-        (visit) => visit.hasLabRequest && !visit.ready && !isCanceledVisit(visit) && !isWeaponVisit(visit),
+        (visit) => visit.hasLabRequest && !visit.clinicPickupAt && !visit.ready && !isCanceledVisit(visit) && !isWeaponVisit(visit),
       );
     const operationStartedAt = Date.now();
     beginTask("syncResults", visits.length);
@@ -673,7 +700,7 @@ function createMonitor({ store, getClient }) {
     const config = store.getConfig();
     const client = getClient();
     const visits = Object.values(store.getState().visits || {}).filter(
-      (visit) => visit.hasLabRequest && !visit.labRequestNumber && !isCanceledVisit(visit) && !isWeaponVisit(visit),
+      (visit) => visit.hasLabRequest && !visit.clinicPickupAt && !visit.labRequestNumber && !isCanceledVisit(visit) && !isWeaponVisit(visit),
     );
     const operationStartedAt = Date.now();
     beginTask("enrichRequests", visits.length);
@@ -833,4 +860,4 @@ function createMonitor({ store, getClient }) {
   };
 }
 
-module.exports = { createMonitor };
+module.exports = { createMonitor, appointmentLoadRange };

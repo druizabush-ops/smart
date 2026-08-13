@@ -26,7 +26,7 @@ export class AuthService {
     const token = randomBytes(32).toString("base64url");
     const csrfToken = randomBytes(24).toString("base64url");
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + this.config.sessionHours * 3600_000).toISOString();
+    const expiresAt = nextLocalMidnight(now, this.config.timezone || "Asia/Tashkent").toISOString();
     this.storage.prepare("INSERT INTO platform_sessions(id, token_hash, csrf_token, user_id, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .run(randomUUID(), tokenHash(token), csrfToken, user.id, now.toISOString(), expiresAt, now.toISOString());
     return { token, session: this.sessionPayload(user, csrfToken, expiresAt) };
@@ -64,8 +64,9 @@ export class AuthService {
     if (token) this.storage.prepare("DELETE FROM platform_sessions WHERE token_hash = ?").run(tokenHash(token));
   }
 
-  setCookie(res, token) {
-    const flags = [`${COOKIE_NAME}=${encodeURIComponent(token)}`, "Path=/", "HttpOnly", "SameSite=Strict", `Max-Age=${this.config.sessionHours * 3600}`];
+  setCookie(res, token, expiresAt) {
+    const maxAge = Math.max(1, Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000));
+    const flags = [`${COOKIE_NAME}=${encodeURIComponent(token)}`, "Path=/", "HttpOnly", "SameSite=Strict", `Max-Age=${maxAge}`];
     if (this.config.cookieSecure) flags.push("Secure");
     res.setHeader("set-cookie", flags.join("; "));
   }
@@ -77,4 +78,24 @@ export class AuthService {
   purgeExpired() {
     this.storage.prepare("DELETE FROM platform_sessions WHERE expires_at <= ?").run(sqlNow());
   }
+}
+
+export function nextLocalMidnight(now, timeZone) {
+  const current = zonedParts(now, timeZone);
+  const tomorrow = new Date(Date.UTC(current.year, current.month - 1, current.day + 1));
+  const target = { year: tomorrow.getUTCFullYear(), month: tomorrow.getUTCMonth() + 1, day: tomorrow.getUTCDate(), hour: 0, minute: 0, second: 0 };
+  let guess = Date.UTC(target.year, target.month - 1, target.day);
+  for (let index = 0; index < 3; index += 1) {
+    const actual = zonedParts(new Date(guess), timeZone);
+    const actualAsUtc = Date.UTC(actual.year, actual.month - 1, actual.day, actual.hour, actual.minute, actual.second);
+    const targetAsUtc = Date.UTC(target.year, target.month - 1, target.day);
+    guess += targetAsUtc - actualAsUtc;
+  }
+  return new Date(guess);
+}
+
+function zonedParts(value, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(value);
+  return Object.fromEntries(parts.filter((part) => part.type !== "literal").map((part) => [part.type, Number(part.value)]));
 }

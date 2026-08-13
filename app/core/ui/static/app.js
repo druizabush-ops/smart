@@ -3,17 +3,27 @@ const toast = document.querySelector("#toast");
 let session = null;
 let modules = [];
 let cleanup = null;
+let sessionWarningTimer = null;
+let navigationRefreshTimer = null;
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 const can = (permission) => session?.user?.permissions?.includes(permission);
 
 async function api(path, options = {}) {
-  const headers = { accept: "application/json", ...(options.body ? { "content-type": "application/json" } : {}), ...options.headers };
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
+  const headers = { accept: "application/json", ...(options.body && !isFormData ? { "content-type": "application/json" } : {}), ...options.headers };
   if (session?.csrfToken && !["GET", "HEAD"].includes(options.method || "GET")) headers["x-csrf-token"] = session.csrfToken;
   const response = await fetch(path, { ...options, headers });
   if (response.status === 204) return null;
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error?.message || "Ошибка запроса");
+  if (!response.ok) {
+    if (response.status === 401 && session) { session = null; if (cleanup) { await cleanup(); cleanup = null; } loginView(true); }
+    const error = new Error(payload.error?.message || "Ошибка запроса");
+    error.status = response.status;
+    error.code = payload.error?.code || "REQUEST_FAILED";
+    error.details = payload.error?.details || null;
+    throw error;
+  }
   return payload;
 }
 
@@ -68,19 +78,19 @@ function shellView() {
     <div class="workspace"><aside class="sidebar"><nav id="navigation"></nav></aside><main id="content" class="content"></main></div>
   </div>`;
   document.querySelector(".menu-button").addEventListener("click", () => document.querySelector(".shell").classList.toggle("menu-open"));
-  document.querySelector("#logout").addEventListener("click", async () => { await api("/api/auth/logout", { method: "POST" }); session = null; loginView(true); });
+  document.querySelector("#logout").addEventListener("click", async () => { await api("/api/auth/logout", { method: "POST" }); session = null; clearTimeout(sessionWarningTimer); clearInterval(navigationRefreshTimer); loginView(true); });
   renderNavigation();
 }
 
 function renderNavigation() {
   const items = [
     { path: "/", label: "Обзор", group: "Работа" },
-    ...modules.filter((item) => !item.nav.hidden).map((item) => ({ path: item.nav.path, label: item.label, group: item.nav.group })),
+    ...modules.filter((item) => !item.nav.hidden).map((item) => ({ path: item.nav.path, label: item.label, group: item.nav.group, badgeCount: item.badgeCount })),
     ...(can("platform.settings.view") ? [{ path: "/settings", label: "Настройки", group: "Управление" }] : [])
   ];
   const groups = new Map();
   for (const item of items) groups.set(item.group, [...(groups.get(item.group) || []), item]);
-  document.querySelector("#navigation").innerHTML = [...groups].map(([group, links]) => `<section class="nav-group"><h2>${escapeHtml(group)}</h2>${links.map((item) => `<a href="${item.path}" data-link data-path="${item.path}"><span class="nav-dot"></span>${escapeHtml(item.label)}</a>`).join("")}</section>`).join("");
+  document.querySelector("#navigation").innerHTML = [...groups].map(([group, links]) => `<section class="nav-group"><h2>${escapeHtml(group)}</h2>${links.map((item) => `<a href="${item.path}" data-link data-path="${item.path}"><span class="nav-dot"></span><span>${escapeHtml(item.label)}</span>${Number(item.badgeCount||0)>0?`<b class="nav-badge">${Number(item.badgeCount)}</b>`:""}</a>`).join("")}</section>`).join("");
   bindLinks();
 }
 
@@ -104,7 +114,7 @@ async function navigate(path, replace = false) {
   try {
     if (routePath === "/") return renderHome(content);
     if (routePath === "/settings" && can("platform.settings.view")) return renderSettings(content);
-    const module = modules.find((item) => item.nav.path === routePath);
+    const module = modules.find((item) => item.nav.path === routePath || (item.id === "spravki" && routePath === "/spravki/mobile"));
     if (!module) return renderStatus(content, "404", "Раздел не найден", "Проверьте адрес или выберите раздел в меню.");
     const client = await import(module.client.entry);
     cleanup = await client.mount({ app: content, api, navigate, notify, session, can }) || null;
@@ -125,6 +135,7 @@ async function renderSettings(content) {
   const data = await api("/api/admin");
   const renovatio = can("renovatio.view") ? await api("/api/modules/renovatio/overview").catch(() => null) : null;
   const moduleSettings = modules.filter((item) => item.settings && can(item.settings.permission)).sort((a, b) => (a.settings.order || 1000) - (b.settings.order || 1000));
+  const latestDailyBackup = data.audit.find((item) => item.action === "backup.daily_created" || item.action === "backup.daily_failed");
   content.innerHTML = `<header class="page-header"><div><p class="eyebrow">Платформа</p><h1>Настройки</h1><p>Организация, пользователи и техническое состояние.</p></div>${can("platform.backup.manage") ? "<button id=\"backupButton\" type=\"button\">Создать backup</button>" : ""}</header>
     <div class="settings-tabs" role="tablist"><button class="active" data-tab="organization">Организация</button><button data-tab="users">Пользователи</button><button data-tab="employees">Сотрудники</button><button data-tab="roles">Роли</button>${moduleSettings.length ? '<button data-tab="modules">Модули</button>' : ""}<button data-tab="system">Система</button></div>
     <section id="settingsBody" class="section"></section>`;
@@ -145,7 +156,7 @@ async function renderSettings(content) {
     },
     roles: () => { body.innerHTML = `<div class="role-list">${data.roles.map((role) => `<article><header><strong>${escapeHtml(role.name)}</strong><code>${escapeHtml(role.id)}</code></header><div>${role.permissions.map((id) => `<span>${escapeHtml(data.permissions.find((item) => item.id === id)?.label || id)}</span>`).join("") || '<span class="muted">Нет разрешений</span>'}</div></article>`).join("")}</div>`; },
     modules: () => { body.innerHTML = `<div class="module-settings-list">${moduleSettings.map((item) => `<a href="${item.settings.path}" data-link><span><strong>${escapeHtml(item.settings.label)}</strong><small>${escapeHtml(item.label)} · ${escapeHtml(item.version)}</small></span><span aria-hidden="true">→</span></a>`).join("")}</div>`; bindLinks(); },
-    system: () => { body.innerHTML = `<dl class="system-list"><div><dt>Версия платформы</dt><dd>0.1.0</dd></div><div><dt>Модули</dt><dd>${modules.map((item) => `${escapeHtml(item.label)} ${item.version}`).join(", ")}</dd></div><div><dt>Миграции</dt><dd>${data.migrations.length} применено</dd></div><div><dt>Последние события аудита</dt><dd>${data.audit.length}</dd></div></dl><form id="moduleOrderForm" class="order-form"><h3>Порядок модулей</h3>${modules.map((item, index) => `<label>${escapeHtml(item.label)}<input type="number" min="1" name="${item.id}" value="${Math.max(1, data.sidebarOrder.indexOf(item.id) + 1 || index + 1)}"></label>`).join("")}<button type="submit" ${can("platform.settings.manage") ? "" : "disabled"}>Сохранить порядок</button></form>`; bindSidebarOrder(); }
+    system: () => { body.innerHTML = `${latestDailyBackup?.action==="backup.daily_failed"?`<div class="settings-note error"><strong>Ежедневная резервная копия не создана</strong><span>${escapeHtml(latestDailyBackup.details?.error||"Неизвестная ошибка")} · ${formatDate(latestDailyBackup.occurredAt)}</span></div>`:""}<dl class="system-list"><div><dt>Версия платформы</dt><dd>0.1.0</dd></div><div><dt>Модули</dt><dd>${modules.map((item) => `${escapeHtml(item.label)} ${item.version}`).join(", ")}</dd></div><div><dt>Миграции</dt><dd>${data.migrations.length} применено</dd></div><div><dt>Ежедневный backup</dt><dd>${latestDailyBackup?`${latestDailyBackup.action==="backup.daily_created"?"Создан":"Ошибка"} · ${formatDate(latestDailyBackup.occurredAt)}`:"Ещё не запускался"}</dd></div><div><dt>Последние события аудита</dt><dd>${data.audit.length}</dd></div></dl><form id="moduleOrderForm" class="order-form"><h3>Порядок модулей</h3>${modules.map((item, index) => `<label>${escapeHtml(item.label)}<input type="number" min="1" name="${item.id}" value="${Math.max(1, data.sidebarOrder.indexOf(item.id) + 1 || index + 1)}"></label>`).join("")}<button type="submit" ${can("platform.settings.manage") ? "" : "disabled"}>Сохранить порядок</button></form>`; bindSidebarOrder(); }
   };
   document.querySelectorAll("[data-tab]").forEach((button) => button.addEventListener("click", () => { document.querySelectorAll("[data-tab]").forEach((item) => item.classList.toggle("active", item === button)); views[button.dataset.tab](); }));
   document.querySelector("#backupButton")?.addEventListener("click", async () => { const result = await api("/api/admin/backup", { method: "POST", body: "{}" }); notify(`Резервная копия создана: ${result.file}`); });
@@ -208,7 +219,9 @@ function fragment(html) {
 
 function formatDate(value) {
   if (!value) return "—";
-  return new Intl.DateTimeFormat("ru-RU", { timeZone: "UTC" }).format(new Date(`${value}T00:00:00Z`));
+  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(value)) ? `${value}T00:00:00Z` : value);
+  if (Number.isNaN(date.valueOf())) return "—";
+  return new Intl.DateTimeFormat("ru-RU", { timeZone: "UTC" }).format(date);
 }
 
 function bindSidebarOrder() {
@@ -228,10 +241,27 @@ async function loadApplication() {
   const modulePayload = await api("/api/modules");
   modules = modulePayload.modules;
   shellView();
-  await navigate(location.pathname, true);
+  scheduleSessionWarning();
+  scheduleNavigationRefresh();
+  await navigate(`${location.pathname}${location.search}`, true);
 }
 
-window.addEventListener("popstate", () => navigate(location.pathname, true));
+function scheduleNavigationRefresh() {
+  clearInterval(navigationRefreshTimer);
+  navigationRefreshTimer = setInterval(async () => {
+    try { modules = (await api("/api/modules")).modules; renderNavigation(); }
+    catch (error) { console.warn("Не удалось обновить счётчики навигации", error); }
+  }, 30000);
+}
+
+function scheduleSessionWarning() {
+  clearTimeout(sessionWarningTimer);
+  const delay = new Date(session?.expiresAt || 0).getTime() - Date.now() - 10 * 60 * 1000;
+  const warn = () => notify("Через 10 минут сессия завершится в 00:00. Убедитесь, что черновики сохранены.", "warning");
+  if (delay <= 0) warn(); else sessionWarningTimer = setTimeout(warn, delay);
+}
+
+window.addEventListener("popstate", () => navigate(`${location.pathname}${location.search}`, true));
 
 try {
   session = await api("/api/session");

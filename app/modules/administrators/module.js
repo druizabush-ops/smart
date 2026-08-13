@@ -17,6 +17,12 @@ export const administratorsModule = {
     service.ensureSeedData();
     bindRoutes(router, { service });
   },
-  publicServices: {},
+  publicServices: {
+    activeStaff(input, context) {
+      const repository = new AdministratorsRepository(context.storage);
+      const service = new AdministratorsService({ storage: context.storage, repository, platform: context.platform, registry: context.registry });
+      return service.activeStaff();
+    }
+  },
   registerSubscriptions() {}
 };

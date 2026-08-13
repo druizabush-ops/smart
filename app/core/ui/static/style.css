@@ -68,6 +68,7 @@ code { display: block; max-width: 440px; overflow-wrap: anywhere; border: 1px so
 .nav-group a.active { background: #dcefed; color: var(--primary-dark); }
 .nav-dot { width: 7px; height: 7px; flex: 0 0 auto; border: 1px solid currentColor; border-radius: 50%; }
 .nav-group a.active .nav-dot { background: currentColor; }
+.nav-group a>span:nth-child(2){min-width:0;overflow:hidden;text-overflow:ellipsis}.nav-badge{display:grid;place-items:center;min-width:22px;height:22px;margin-left:auto;padding:0 6px;border-radius:999px;background:#dc2626;color:#fff;font-size:11px}
 .content { width: 100%; min-width: 0; max-width: 1440px; margin: 0 auto; padding: 32px clamp(24px, 4vw, 56px) 64px; }
 .page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 28px; }
 .page-header p:not(.eyebrow) { max-width: 720px; margin-bottom: 0; color: var(--text-soft); }
@@ -108,6 +109,7 @@ th, td { border-bottom: 1px solid var(--line); padding: 12px 10px; text-align: l
 th { color: var(--muted); font-size: 12px; text-transform: uppercase; }
 .settings-note { display: flex; gap: 10px 18px; align-items: baseline; border-left: 3px solid var(--primary); background: var(--surface-soft); margin-bottom: 18px; padding: 12px 14px; color: var(--text-soft); font-size: 13px; }
 .settings-note strong { flex: 0 0 auto; color: var(--text); }
+.settings-note.error { border-left-color: #dc2626; background: #fef2f2; color: #991b1b; }
 .user-unlinked { background: #fff7e8; }
 .user-unlinked:hover { background: #fff1d2; }
 .unlinked-badge { display: inline-block; border: 1px solid #e5aa45; border-radius: 999px; background: #fff3d8; padding: 4px 8px; color: #8a5700; font-size: 12px; font-weight: 700; white-space: nowrap; }

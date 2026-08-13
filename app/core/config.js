@@ -26,6 +26,8 @@ export function loadConfig(overrides = {}) {
     databasePath: overrides.databasePath || path.join(dataDir, "smart.sqlite"),
     backupDir: overrides.backupDir || path.join(dataDir, "backups"),
     uploadDir: overrides.uploadDir || path.join(dataDir, "uploads"),
+    generatedDir: overrides.generatedDir || path.join(dataDir, "generated"),
+    timezone: overrides.timezone || process.env.SMART_TIMEZONE || "Asia/Tashkent",
     sessionHours: overrides.sessionHours || intEnv("SMART_SESSION_HOURS", 12, 1, 720),
     cookieSecure: overrides.cookieSecure ?? boolEnv("SMART_COOKIE_SECURE"),
     trustProxy: overrides.trustProxy ?? boolEnv("SMART_TRUST_PROXY"),

@@ -38,19 +38,36 @@ export class VisitsService {
   async syncAppointments(input, context) {
     const range = parseSyncInput(input);
     const doctorId = String(input?.doctorId || "").trim();
-    const params = {
-      date_from: toRenovatioDateTime(range.dateFrom, "00:00"),
-      date_to: toRenovatioDateTime(range.dateTo, "23:59"),
-      show_patient_data: "1",
-      ...(doctorId ? { doctor_id: doctorId } : {})
-    };
-    const [data, v2Data] = await Promise.all([
-      this.callRenovatio("getAppointments", params),
-      this.callRenovatio("getAppointments", params, "v2").catch(() => [])
-    ]);
-    if (!Array.isArray(data)) throw conflict("Renovatio вернула список визитов не в ожидаемом формате.");
-    const v2ById = new Map((Array.isArray(v2Data) ? v2Data : []).map((item) => [stringValue(item?.id), item]));
-    const appointments = data.map((item) => normalizeAppointment(item, v2ById.get(stringValue(item?.id)))).filter((item) => item.externalAppointmentId && item.visitDate);
+    const dataById = new Map();
+    const v2ById = new Map();
+    for (const chunk of dateChunks(range.dateFrom, range.dateTo, 31)) {
+      const params = {
+        date_from: toRenovatioDateTime(chunk.dateFrom, "00:00"),
+        date_to: toRenovatioDateTime(chunk.dateTo, "23:59"),
+        show_patient_data: "1",
+        ...(doctorId ? { doctor_id: doctorId } : {})
+      };
+      const [data, v2Data] = await Promise.all([
+        this.callRenovatio("getAppointments", params),
+        this.callRenovatio("getAppointments", params, "v2").catch(() => [])
+      ]);
+      if (!Array.isArray(data)) throw conflict("Renovatio вернула список визитов не в ожидаемом формате.");
+      for (const item of data) dataById.set(stringValue(item?.id), item);
+      for (const item of Array.isArray(v2Data) ? v2Data : []) v2ById.set(stringValue(item?.id), item);
+    }
+    const patientIds = [...new Set([...dataById.values()].filter(needsPatientEnrichment)
+      .map((item) => stringValue(item?.patient_id)).filter(Boolean))];
+    const patientsById = new Map();
+    for (const ids of arrayChunks(patientIds, 100)) {
+      const response = await this.callRenovatio("getPatient", { id: ids.join(","), with_documents: "1" });
+      for (const patient of patientCollection(response)) {
+        const patientId = stringValue(patient?.patient_id ?? patient?.id);
+        if (patientId) patientsById.set(patientId, patient);
+      }
+    }
+    const appointments = [...dataById.values()].map((item) => normalizeAppointment(item,
+      v2ById.get(stringValue(item?.id)), patientsById.get(stringValue(item?.patient_id))))
+      .filter((item) => item.externalAppointmentId && item.visitDate);
     this.storage.transaction((tx) => {
       this.repository.upsertAppointments(appointments, context.user.id, range, tx);
       this.events.enqueue({ eventType: "visits.appointments.synced.v1", producer: "visits", actorUserId: context.user.id,
@@ -97,6 +114,45 @@ export class VisitsService {
     return this.repository.doctorsForMonth(month);
   }
 
+  async catalogDoctors() {
+    const data = await this.callRenovatio("getUsers", { show_all: "1" });
+    return remoteCollection(data).map((item) => ({
+      id: stringValue(item?.id),
+      name: stringValue(item?.name),
+      isDeleted: bool(item?.is_deleted)
+    })).filter((item) => item.id && item.name);
+  }
+
+  async catalogServices() {
+    const data = await this.callRenovatio("getServices", { show_all: "1" });
+    return remoteCollection(data).map((item) => ({
+      id: stringValue(item?.service_id ?? item?.id),
+      code: stringValue(item?.code),
+      name: stringValue(item?.title ?? item?.name),
+      isDeleted: bool(item?.is_deleted),
+      isHidden: bool(item?.is_hidden)
+    })).filter((item) => item.id && item.name);
+  }
+
+  async refreshAppointment(input, context) {
+    const appointmentId = stringValue(input?.appointmentId);
+    const visitDate = stringValue(input?.visitDate);
+    if (!appointmentId || !/^\d{4}-\d{2}-\d{2}$/.test(visitDate)) throw conflict("Не удалось определить визит для обновления.");
+    await this.syncAppointments({ dateFrom: visitDate, dateTo: visitDate }, context);
+    const appointment = this.repository.appointmentById(appointmentId);
+    if (!appointment) throw conflict("После обновления МИС визит не найден.");
+    return appointment;
+  }
+
+  profitabilityFacts(input) {
+    const range = parseSyncInput(input);
+    const visits = this.repository.profitabilityAppointments(range);
+    const finances = this.registry.call("visits", "finances", "appointmentSummaries",
+      { appointmentIds: visits.map((item) => item.appointmentId) }, { storage: this.storage });
+    const byAppointment = new Map(finances.map((item) => [String(item.appointmentId), item]));
+    return { ...range, visits: visits.map((item) => ({ ...item, finance: byAppointment.get(String(item.appointmentId)) || null })) };
+  }
+
   async probeFinance(input, context) {
     const range = parseSyncInput(input);
     const params = { date_from: toRenovatioDate(range.dateFrom), date_to: toRenovatioDate(range.dateTo) };
@@ -130,9 +186,9 @@ export class VisitsService {
   }
 }
 
-function normalizeAppointment(item, v2 = {}) {
+function normalizeAppointment(item, v2 = {}, patient = null) {
   const services = Array.isArray(item?.services) ? item.services : [];
-  const patientData = Array.isArray(item?.patient_data) ? item.patient_data : [];
+  const patientData = mergePatientData(item?.patient_data, patient);
   const invoiceNumbers = [...new Set(services.map((service) => stringValue(service?.invoice_number)).filter(Boolean))].join(", ");
   const timeStart = stringValue(item?.time_start);
   return {
@@ -145,13 +201,14 @@ function normalizeAppointment(item, v2 = {}) {
     room: stringValue(item?.room),
     doctorId: stringValue(item?.doctor_id),
     doctorName: stringValue(item?.doctor),
-    patientId: stringValue(item?.patient_id),
-    patientNumber: stringValue(item?.patient_number),
-    patientName: stringValue(item?.patient_name),
-    patientBirthDate: nullable(item?.patient_birth_date),
+    patientId: stringValue(item?.patient_id) || stringValue(patient?.patient_id),
+    patientNumber: stringValue(item?.patient_number) || stringValue(patient?.number),
+    patientName: stringValue(item?.patient_name) || [patient?.last_name, patient?.first_name, patient?.third_name]
+      .map(stringValue).filter(Boolean).join(" "),
+    patientBirthDate: normalizeRenovatioDate(item?.patient_birth_date) || normalizeRenovatioDate(patient?.birth_date),
     patientGender: stringValue(item?.patient_gender),
-    patientPhone: stringValue(item?.patient_phone),
-    patientEmail: stringValue(item?.patient_email),
+    patientPhone: stringValue(item?.patient_phone) || stringValue(patient?.mobile) || stringValue(patient?.phone),
+    patientEmail: stringValue(item?.patient_email) || stringValue(patient?.email),
     status: stringValue(item?.status),
     statusId: numberOrNull(item?.status_id),
     confirmStatus: nullable(item?.confirm_status),
@@ -220,13 +277,100 @@ function toRenovatioDateTime(date, time) {
   return `${toRenovatioDate(date)} ${time}`;
 }
 
+export function dateChunks(dateFrom, dateTo, maxDays = 31) {
+  const chunks = [];
+  let cursor = new Date(`${dateFrom}T12:00:00.000Z`);
+  const end = new Date(`${dateTo}T12:00:00.000Z`);
+  while (cursor <= end) {
+    const chunkEnd = new Date(cursor);
+    chunkEnd.setUTCDate(chunkEnd.getUTCDate() + maxDays - 1);
+    if (chunkEnd > end) chunkEnd.setTime(end.getTime());
+    chunks.push({ dateFrom: cursor.toISOString().slice(0, 10), dateTo: chunkEnd.toISOString().slice(0, 10) });
+    cursor = new Date(chunkEnd);
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return chunks;
+}
+
 function dateFromRenovatioDateTime(value) {
   const match = String(value || "").match(/^(\d{2})\.(\d{2})\.(\d{4})/);
   if (!match) return "";
   return `${match[3]}-${match[2]}-${match[1]}`;
 }
 
+function normalizeRenovatioDate(value) {
+  const clean = stringValue(value);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+  return dateFromRenovatioDateTime(clean) || null;
+}
+
 function stringValue(value) { return value === undefined || value === null ? "" : String(value).trim(); }
+function arrayChunks(items, size) {
+  const chunks = [];
+  for (let index = 0; index < items.length; index += size) chunks.push(items.slice(index, index + size));
+  return chunks;
+}
+
+function needsPatientEnrichment(item) {
+  const data = objectValue(item?.patient_data);
+  const documents = objectValue(data.documents);
+  const passport = documentValue(data.passport ?? documents.passport);
+  const snils = stringValue(data.snils ?? data.snils_number ?? data.snilsNumber)
+    || documentNumber(documents.insurance ?? data.insurance);
+  const registration = addressValue(data.legal_address ?? data.legalAddress ?? data.address_legal);
+  return !snils || !stringValue(passport.series) || !stringValue(passport.number)
+    || !Object.values(registration).some((value) => stringValue(value));
+}
+
+export function mergePatientData(rawData, patient) {
+  const data = objectValue(rawData);
+  if (!patient || typeof patient !== "object") return data;
+  const patientDocuments = objectValue(patient.documents);
+  const existingDocuments = objectValue(data.documents);
+  const existingPassport = documentValue(data.passport ?? existingDocuments.passport);
+  const remotePassport = documentValue(patientDocuments.passport ?? patient.passport);
+  const passport = {
+    series: stringValue(existingPassport.series ?? remotePassport.series),
+    number: stringValue(existingPassport.number ?? remotePassport.number ?? remotePassport.document_number),
+    date: stringValue(existingPassport.date ?? existingPassport.issue_date ?? remotePassport.date ?? remotePassport.issue_date),
+    place: stringValue(existingPassport.place ?? existingPassport.issued_by ?? remotePassport.place ?? remotePassport.issued_by),
+    code: stringValue(existingPassport.code ?? existingPassport.department_code ?? remotePassport.code ?? remotePassport.department_code)
+  };
+  const insurance = patientDocuments.insurance ?? patient.insurance;
+  const snils = stringValue(data.snils ?? data.snils_number ?? data.snilsNumber) || documentNumber(insurance);
+  const legalAddress = addressValue(data.legal_address ?? data.legalAddress ?? data.address_legal);
+  const actualAddress = addressValue(data.home_address ?? data.homeAddress ?? data.address);
+  return { ...data, passport, snils,
+    legal_address: Object.values(legalAddress).some((value) => stringValue(value))
+      ? legalAddress : addressValue(patient.address_legal),
+    home_address: Object.values(actualAddress).some((value) => stringValue(value))
+      ? actualAddress : addressValue(patient.address),
+    patient_record_updated_at: stringValue(patient.date_updated || patient.time_updated) };
+}
+
+function objectValue(value) { return value && typeof value === "object" && !Array.isArray(value) ? value : {}; }
+function documentValue(value) {
+  const item = Array.isArray(value) ? value.find(Boolean) : value;
+  return item && typeof item === "object" ? item : item ? { number: String(item) } : {};
+}
+function documentNumber(value) {
+  const document = documentValue(value);
+  return stringValue(document.number ?? document.value ?? document.document_number ?? document.insurance);
+}
+function addressValue(value) {
+  const item = Array.isArray(value) ? value.find((entry) => entry && typeof entry === "object") : value;
+  return item && typeof item === "object" ? item : {};
+}
+function remoteCollection(value) {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== "object") return [];
+  return Object.values(value).flatMap((item) => Array.isArray(item) ? item : [item]).filter((item) => item && typeof item === "object");
+}
+function patientCollection(value) {
+  if (value && typeof value === "object" && !Array.isArray(value)
+    && (value.patient_id !== undefined || value.id !== undefined)) return [value];
+  return remoteCollection(value);
+}
 function nullable(value) { const clean = stringValue(value); return clean || null; }
 function numberOrNull(value) { const number = Number(value); return Number.isFinite(number) ? number : null; }
 function bool(value) { return value === true || value === 1 || value === "1" ? 1 : 0; }

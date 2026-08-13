@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { createApplication } from "../../server.js";
+import { SpravkiRepository } from "../../modules/spravki/repository.js";
 
 async function startTestApp(t) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "smart-platform-"));
@@ -23,7 +25,7 @@ test("empty storage migrates and health endpoint responds", async (t) => {
   const response = await fetch(`${baseUrl}/api/health`);
   assert.equal(response.status, 200);
   assert.equal((await response.json()).status, "ok");
-  assert.equal(app.context.storage.prepare("SELECT COUNT(*) AS count FROM platform_migrations").get().count, 22);
+  assert.equal(app.context.storage.prepare("SELECT COUNT(*) AS count FROM platform_migrations").get().count, 35);
   const user = app.context.storage.prepare("SELECT password_hash FROM platform_users WHERE username = 'админ'").get();
   assert.equal(user.password_hash.includes("админ"), false);
 });
@@ -100,6 +102,35 @@ test("default super admin exists with full permissions", async (t) => {
   assert.ok(session.user.permissions.includes("renovatio.link"));
   assert.ok(session.user.permissions.includes("visits.sync"));
   assert.ok(session.user.permissions.includes("finances.sync"));
+});
+
+test("independent device sessions share clinic midnight and expired HTTP sessions return 401", async (t) => {
+  const { app, baseUrl } = await startTestApp(t);
+  const login = async () => {
+    const response = await fetch(`${baseUrl}/api/auth/login`, { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "1", password: "1" }) });
+    assert.equal(response.status, 200);
+    return { response, payload: await response.json(), setCookie: response.headers.get("set-cookie") };
+  };
+  const first = await login();
+  const second = await login();
+  const firstCookie = first.setCookie.split(";")[0];
+  const secondCookie = second.setCookie.split(";")[0];
+  assert.notEqual(firstCookie, secondCookie);
+  assert.equal(first.payload.expiresAt, second.payload.expiresAt);
+  assert.match(first.setCookie, /HttpOnly/);
+  assert.match(first.setCookie, /SameSite=Strict/);
+  const maxAge = Number(/Max-Age=(\d+)/.exec(first.setCookie)?.[1]);
+  const secondsUntilMidnight = Math.floor((new Date(first.payload.expiresAt).getTime() - Date.now()) / 1000);
+  assert.ok(maxAge > 0 && Math.abs(maxAge - secondsUntilMidnight) <= 2);
+  assert.equal((await fetch(`${baseUrl}/api/session`, { headers: { cookie: secondCookie } })).status, 200);
+  const firstToken = decodeURIComponent(firstCookie.slice(firstCookie.indexOf("=") + 1));
+  const firstTokenHash = createHash("sha256").update(firstToken).digest("hex");
+  app.context.storage.prepare("UPDATE platform_sessions SET expires_at=? WHERE token_hash=?")
+    .run("2000-01-01T00:00:00.000Z", firstTokenHash);
+  const firstSession = await fetch(`${baseUrl}/api/session`, { headers: { cookie: firstCookie } });
+  assert.equal(firstSession.status, 401);
+  assert.equal((await fetch(`${baseUrl}/api/session`, { headers: { cookie: secondCookie } })).status, 200);
 });
 
 test("employee profile is linked to exactly one platform user", async (t) => {
@@ -311,4 +342,332 @@ test("server permission check returns 403 for a restricted role", async (t) => {
   const session = await login.json();
   const response = await fetch(`${baseUrl}/api/modules/example/items`, { method: "POST", headers: { cookie, "content-type": "application/json", "x-csrf-token": session.csrfToken }, body: JSON.stringify({ title: "Forbidden" }) });
   assert.equal(response.status, 403);
+});
+
+test("spravki HTTP routes keep reception, doctor, finance and settings permissions separate", async (t) => {
+  const { app, baseUrl } = await startTestApp(t);
+  const loginAs = async (username, password) => {
+    const response = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username, password }) });
+    assert.equal(response.status, 200);
+    const session = await response.json();
+    return { cookie: response.headers.get("set-cookie").split(";")[0], session };
+  };
+  const now = new Date().toISOString();
+  const clinicId = Number(app.context.storage.prepare(`INSERT INTO spravki_clinics(name,created_at,updated_at)
+    VALUES(?,?,?)`).run("Контрагент для проверки доступа", now, now).lastInsertRowid);
+  const serviceId = Number(app.context.storage.prepare(`INSERT INTO spravki_services(name,created_at,updated_at)
+    VALUES(?,?,?)`).run("Внешняя справка для проверки доступа", now, now).lastInsertRowid);
+  const externalRequestId = Number(app.context.storage.prepare(`INSERT INTO spravki_requests
+    (number,patient_name,patient_phone,clinic_id,service_id,status,fields_json,comment,created_by_user_id,
+     created_at,updated_at,source,external_appointment_id,external_service_id,external_service_code,
+     workflow_status,workflow_stage,route_type)
+    VALUES(?,?,?,?,?,'created','{}','',1,?,?,'mis','scope-visit','scope-service','МКС_1','doctor','external_sent','external')`)
+    .run("СП-SCOPE-HTTP", "Пациент внешней клиники", "", clinicId, serviceId, now, now).lastInsertRowid);
+  const externalDocumentId = Number(app.context.storage.prepare(`INSERT INTO spravki_documents
+    (request_id,document_type,original_name,mime_type,size_bytes,storage_path,created_by_user_id,created_at)
+    VALUES(?,?,?,?,?,?,?,?)`).run(externalRequestId, "passport", "secret.jpg", "image/jpeg", 4,
+      "spravki/http-scope/secret.jpg", 1, now).lastInsertRowid);
+  const chief = await loginAs("главный врач", "главный врач");
+  const chiefModules = await (await fetch(`${baseUrl}/api/modules`, { headers: { cookie: chief.cookie } })).json();
+  assert.equal(chiefModules.modules.find((item) => item.id === "spravki").badgeCount, 0);
+  const chiefBootstrapResponse = await fetch(`${baseUrl}/api/modules/spravki/bootstrap`, { headers: { cookie: chief.cookie } });
+  assert.equal(chiefBootstrapResponse.status, 200);
+  assert.equal((await chiefBootstrapResponse.json()).requests.some((item) => item.id === externalRequestId), false);
+  assert.equal((await fetch(`${baseUrl}/api/modules/spravki/requests/${externalRequestId}`,
+    { headers: { cookie: chief.cookie } })).status, 404);
+  assert.equal((await fetch(`${baseUrl}/api/modules/spravki/documents/${externalDocumentId}/preview`,
+    { headers: { cookie: chief.cookie } })).status, 404);
+  assert.equal((await fetch(`${baseUrl}/api/modules/spravki/finance`, { headers: { cookie: chief.cookie } })).status, 403);
+  assert.equal((await fetch(`${baseUrl}/api/modules/spravki/settings`, { headers: { cookie: chief.cookie } })).status, 403);
+  assert.equal((await fetch(`${baseUrl}/api/modules/spravki/requests/999/reception`, { method: "PUT", headers: {
+    cookie: chief.cookie, "content-type": "application/json", "x-csrf-token": chief.session.csrfToken }, body: "{}" })).status, 403);
+  assert.equal((await fetch(`${baseUrl}/api/modules/spravki/requests/999/actions/send_to_doctor`, { method: "POST", headers: {
+    cookie: chief.cookie, "content-type": "application/json", "x-csrf-token": chief.session.csrfToken }, body: "{}" })).status, 403);
+
+  const administrator = await loginAs("1", "1");
+  const administratorModules = await (await fetch(`${baseUrl}/api/modules`, { headers: { cookie: administrator.cookie } })).json();
+  assert.equal(administratorModules.modules.find((item) => item.id === "spravki").badgeCount, 1);
+  assert.equal((await fetch(`${baseUrl}/api/modules/spravki/bootstrap`, { headers: { cookie: administrator.cookie } })).status, 200);
+  assert.equal((await fetch(`${baseUrl}/api/modules/spravki/finance`, { headers: { cookie: administrator.cookie } })).status, 200);
+  assert.equal((await fetch(`${baseUrl}/api/modules/spravki/settings`, { headers: { cookie: administrator.cookie } })).status, 403);
+  const administratorDetails = await fetch(`${baseUrl}/api/modules/spravki/requests/${externalRequestId}`,
+    { headers: { cookie: administrator.cookie } });
+  assert.equal(administratorDetails.status, 200);
+  const administratorPayload = await administratorDetails.json();
+  assert.equal(administratorPayload.documents.length, 1);
+  assert.equal("storagePath" in administratorPayload.documents[0], false);
+  assert.equal("blobId" in administratorPayload.documents[0], false);
+  assert.equal((await fetch(`${baseUrl}/api/modules/spravki/requests/999/prints`, { method: "POST", headers: {
+    cookie: administrator.cookie, "content-type": "application/json", "x-csrf-token": administrator.session.csrfToken }, body: "{}" })).status, 403);
+  assert.equal((await fetch(`${baseUrl}/api/modules/spravki/requests/999/actions/start_doctor`, { method: "POST", headers: {
+    cookie: administrator.cookie, "content-type": "application/json", "x-csrf-token": administrator.session.csrfToken }, body: "{}" })).status, 403);
+
+  const superadmin = await loginAs("админ", "админ");
+  assert.equal((await fetch(`${baseUrl}/api/modules/spravki/settings`, { headers: { cookie: superadmin.cookie } })).status, 200);
+  assert.equal((await fetch(`${baseUrl}/api/modules/spravki/finance`, { headers: { cookie: superadmin.cookie } })).status, 200);
+});
+
+test("spravki completes the internal A5 workflow through authenticated HTTP routes", async (t) => {
+  const { app, baseUrl } = await startTestApp(t);
+  const loginAs = async (username, password) => {
+    const response = await fetch(`${baseUrl}/api/auth/login`, { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ username, password }) });
+    assert.equal(response.status, 200);
+    const session = await response.json();
+    return { cookie: response.headers.get("set-cookie").split(";")[0], session };
+  };
+  const postAction = async (auth, requestId, action, body) => {
+    const response = await fetch(`${baseUrl}/api/modules/spravki/requests/${requestId}/actions/${action}`, {
+      method: "POST", headers: { cookie: auth.cookie, "content-type": "application/json",
+        "x-csrf-token": auth.session.csrfToken }, body: JSON.stringify(body) });
+    if (response.status !== 200) assert.fail(`${action}: ${await response.text()}`);
+    return response.json();
+  };
+  const repository = new SpravkiRepository(app.context.storage);
+  const adminStaff = app.context.storage.prepare(`SELECT p.id AS staffId,p.platform_user_id AS platformUserId
+    FROM admin_staff_profiles p JOIN platform_users u ON u.id=p.platform_user_id WHERE u.username='1'`).get();
+  assert.ok(adminStaff);
+  const now = new Date().toISOString();
+  repository.upsertCatalogService({ id: "http-driver-service", code: "ВУ_1", name: "Справка ВУ HTTP",
+    isDeleted: 0, isHidden: 0 }, 1, now);
+  const tracked = repository.ensureServiceInfrastructure("http-driver-service", "Справка ВУ HTTP", [
+    { code: "passport", type: "document", label: "Паспорт", order: 10, required: true,
+      documentRules: { mimeTypes: ["image/png"], multiple: false, maxFiles: 1, routes: ["internal"] } },
+    { code: "driver_categories", type: "multi_choice", label: "Категории", order: 20, required: true,
+      options: ["B"] }
+  ], 1);
+  const catalog = repository.ensureMisCatalog();
+  repository.linkClinicService(catalog.clinicId, tracked.localServiceId);
+  const imported = repository.importRequest({ appointmentId: "http-driver-visit", patientId: "patient-http",
+    patientName: "Очень Длинное Тестовое Фамилия Имя Отчество", patientPhone: "+79990000000",
+    patientNumber: "HTTP-42", patientBirthDate: "1990-01-02", visitDate: "2026-08-13", doctorId: "45317",
+    doctorName: "01 Лаборатория", authorId: "author-http", originalAuthorId: "author-http",
+    authorName: "Администратор 1", normalizedPatient: { patientId: "patient-http", patientNumber: "HTTP-42",
+      fullName: "Очень Длинное Тестовое Фамилия Имя Отчество", birthDate: "1990-01-02",
+      phone: "+79990000000", snils: "111-222-333 44", passport: { series: "1234", number: "567890",
+        issueDate: "2015-03-04", issuedBy: "Отделом МВД по длинному тестовому району", departmentCode: "001-002" },
+      registrationAddress: { region: "Тестовая область", district: "Очень длинный район", city: "Тестоград",
+        street: "Проспект Проверки Сохранности Данных", house: "123", building: "2", flat: "456" },
+      registrationAddressText: "Тестовая область, Тестоград, Проспект Проверки Сохранности Данных, д. 123, стр. 2, кв. 456" } },
+  { id: "http-driver-service", code: "ВУ_1" }, tracked, catalog.clinicId, 1,
+  adminStaff);
+  const administrator = await loginAs("1", "1");
+  const chief = await loginAs("главный врач", "главный врач");
+
+  const upload = new FormData();
+  upload.set("documentType", "passport");
+  upload.set("file", new Blob([Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64")],
+  { type: "image/png" }), "passport.png");
+  const uploaded = await fetch(`${baseUrl}/api/modules/spravki/requests/${imported.id}/documents`, {
+    method: "POST", headers: { cookie: administrator.cookie, "x-csrf-token": administrator.session.csrfToken }, body: upload });
+  assert.equal(uploaded.status, 200, await uploaded.text());
+
+  let details = await (await fetch(`${baseUrl}/api/modules/spravki/requests/${imported.id}`,
+    { headers: { cookie: administrator.cookie } })).json();
+  const savedResponse = await fetch(`${baseUrl}/api/modules/spravki/requests/${imported.id}/reception`, {
+    method: "PUT", headers: { cookie: administrator.cookie, "content-type": "application/json",
+      "x-csrf-token": administrator.session.csrfToken }, body: JSON.stringify({ version: details.version,
+      categories: ["B"], values: {}, documentsChecked: true, routeType: "internal", routeConfirmed: true,
+      comment: "HTTP-приёмка" }) });
+  if (savedResponse.status !== 200) assert.fail(await savedResponse.text());
+  details = await savedResponse.json();
+  assert.equal(details.readiness.ready, true);
+  details = await postAction(administrator, imported.id, "send_to_doctor", { version: details.version });
+  assert.equal(details.workflowStage, "awaiting_doctor");
+  details = await postAction(chief, imported.id, "start_doctor", { version: details.version });
+  assert.equal(details.workflowStage, "doctor_in_progress");
+  assert.equal(details.availablePrintProfiles.length, 1);
+
+  const printResponse = await fetch(`${baseUrl}/api/modules/spravki/requests/${imported.id}/prints`, {
+    method: "POST", headers: { cookie: chief.cookie, "content-type": "application/json",
+      "x-csrf-token": chief.session.csrfToken }, body: JSON.stringify({ version: details.version,
+      printProfileId: details.availablePrintProfiles[0].id }) });
+  if (printResponse.status !== 200) assert.fail(await printResponse.text());
+  details = await printResponse.json();
+  assert.equal(details.printRuns.length, 1);
+  const printRun = details.printRuns[0];
+  const pdfResponse = await fetch(`${baseUrl}/api/modules/spravki/prints/${printRun.id}`,
+    { headers: { cookie: chief.cookie } });
+  assert.equal(pdfResponse.status, 200);
+  assert.match(pdfResponse.headers.get("content-type"), /application\/pdf/);
+  const pdf = Buffer.from(await pdfResponse.arrayBuffer());
+  assert.equal(pdf.subarray(0, 5).toString("ascii"), "%PDF-");
+  assert.match(pdf.toString("latin1"), /\/MediaBox \[0 0 419\.527559 595\.275591\]/);
+
+  const confirmResponse = await fetch(`${baseUrl}/api/modules/spravki/prints/${printRun.id}/confirm`, {
+    method: "POST", headers: { cookie: chief.cookie, "content-type": "application/json",
+      "x-csrf-token": chief.session.csrfToken }, body: "{}" });
+  if (confirmResponse.status !== 200) assert.fail(await confirmResponse.text());
+  details = await confirmResponse.json();
+  assert.equal(details.workflowStage, "ready");
+  assert.equal((await fetch(`${baseUrl}/api/modules/spravki/requests/${imported.id}`,
+    { headers: { cookie: chief.cookie } })).status, 404);
+
+  details = await (await fetch(`${baseUrl}/api/modules/spravki/requests/${imported.id}`,
+    { headers: { cookie: administrator.cookie } })).json();
+  details = await postAction(administrator, imported.id, "deliver", { version: details.version,
+    reason: "Выдано после HTTP-проверки" });
+  assert.equal(details.workflowStage, "delivered");
+  assert.ok(details.history.some((item) => item.action === "sent_to_doctor"));
+  assert.ok(details.history.some((item) => item.action === "print_generated"));
+});
+
+test("spravki completes the external partner and finance workflow through authenticated HTTP routes", async (t) => {
+  const { app, baseUrl } = await startTestApp(t);
+  const loginAs = async (username, password) => {
+    const response = await fetch(`${baseUrl}/api/auth/login`, { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ username, password }) });
+    assert.equal(response.status, 200);
+    const session = await response.json();
+    return { cookie: response.headers.get("set-cookie").split(";")[0], session };
+  };
+  const jsonHeaders = (auth) => ({ cookie: auth.cookie, "content-type": "application/json",
+    "x-csrf-token": auth.session.csrfToken });
+  const postAction = async (auth, requestId, action, body) => {
+    const response = await fetch(`${baseUrl}/api/modules/spravki/requests/${requestId}/actions/${action}`, {
+      method: "POST", headers: jsonHeaders(auth), body: JSON.stringify(body) });
+    if (response.status !== 200) assert.fail(`${action}: ${await response.text()}`);
+    return response.json();
+  };
+  const repository = new SpravkiRepository(app.context.storage);
+  const adminStaff = app.context.storage.prepare(`SELECT p.id AS staffId,p.platform_user_id AS platformUserId
+    FROM admin_staff_profiles p JOIN platform_users u ON u.id=p.platform_user_id WHERE u.username='1'`).get();
+  assert.ok(adminStaff);
+  const now = new Date().toISOString();
+  repository.upsertCatalogService({ id: "http-partner-service", code: "МКС_HTTP", name: "Справка контрагенту HTTP",
+    isDeleted: 0, isHidden: 0 }, 1, now);
+  const tracked = repository.ensureServiceInfrastructure("http-partner-service", "Справка контрагенту HTTP", [
+    { code: "passport", type: "document", label: "Паспорт", order: 10, required: true,
+      partnerTextVisible: true, documentRules: { mimeTypes: ["image/png"], multiple: false, maxFiles: 1, routes: ["external"] } },
+    { code: "internal_record", type: "document", label: "Внутренний документ", order: 15, required: false,
+      partnerTextVisible: true, condition: { route: "internal" },
+      documentRules: { mimeTypes: ["image/png"], multiple: false, maxFiles: 1, routes: ["internal"] } },
+    { code: "private_note", type: "text", label: "Служебная пометка", order: 20, required: false,
+      partnerTextVisible: false }
+  ], 1);
+  const catalog = repository.ensureMisCatalog();
+  repository.linkClinicService(catalog.clinicId, tracked.localServiceId);
+  const imported = repository.importRequest({ appointmentId: "http-partner-visit", patientId: "partner-patient",
+    patientName: "Иванов Иван Иванович", patientPhone: "+79991112233", patientNumber: "PARTNER-42",
+    patientBirthDate: "1985-05-06", visitDate: "2026-08-13", doctorId: "45317",
+    doctorName: "01 Лаборатория", authorId: "author-partner", originalAuthorId: "author-partner",
+    authorName: "Администратор 1", normalizedPatient: { patientId: "partner-patient", patientNumber: "PARTNER-42",
+      fullName: "Иванов Иван Иванович", birthDate: "1985-05-06", phone: "+79991112233",
+      snils: "123-456-789 01", passport: { series: "4500", number: "123456", issueDate: "2010-01-02",
+        issuedBy: "Тестовый отдел МВД", departmentCode: "001-001" },
+      registrationAddressText: "г. Тестоград, ул. Партнёрская, д. 7", actualAddressText: "г. Тестоград, ул. Фактическая, д. 8" } },
+  { id: "http-partner-service", code: "МКС_HTTP" }, tracked, catalog.clinicId, 1, adminStaff);
+
+  const administrator = await loginAs("1", "1");
+  const superadmin = await loginAs("админ", "админ");
+  const createdPartnerResponse = await fetch(`${baseUrl}/api/modules/spravki/settings/partners`, {
+    method: "POST", headers: jsonHeaders(superadmin), body: JSON.stringify({ name: "HTTP Клиника-партнёр",
+      active: true, contactName: "Координатор", phone: "+79990000000", comment: "Сквозной тест" }) });
+  if (createdPartnerResponse.status !== 200) assert.fail(await createdPartnerResponse.text());
+  const partner = (await createdPartnerResponse.json()).partners.find((item) => item.name === "HTTP Клиника-партнёр");
+  assert.ok(partner);
+  const tariffResponse = await fetch(`${baseUrl}/api/modules/spravki/settings/partners/${partner.id}/tariff`, {
+    method: "PUT", headers: jsonHeaders(superadmin),
+    body: JSON.stringify({ externalServiceId: "http-partner-service", amountMinor: 550000 }) });
+  assert.equal(tariffResponse.status, 200, await tariffResponse.text());
+
+  let details = await (await fetch(`${baseUrl}/api/modules/spravki/requests/${imported.id}`,
+    { headers: { cookie: administrator.cookie } })).json();
+  const routeResponse = await fetch(`${baseUrl}/api/modules/spravki/requests/${imported.id}/reception`, {
+    method: "PUT", headers: jsonHeaders(administrator), body: JSON.stringify({ version: details.version,
+      categories: [], values: { private_note: "Не передавать контрагенту" }, documentsChecked: false,
+      routeType: "external", routeConfirmed: true, partnerClinicId: partner.id, comment: "HTTP-приёмка контрагента" }) });
+  if (routeResponse.status !== 200) assert.fail(await routeResponse.text());
+  details = await routeResponse.json();
+
+  const upload = new FormData();
+  upload.set("documentType", "passport");
+  upload.set("file", new Blob([Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64")],
+  { type: "image/png" }), "passport.png");
+  const uploaded = await fetch(`${baseUrl}/api/modules/spravki/requests/${imported.id}/documents`, {
+    method: "POST", headers: { cookie: administrator.cookie, "x-csrf-token": administrator.session.csrfToken }, body: upload });
+  assert.equal(uploaded.status, 200, await uploaded.text());
+  const forbiddenRouteUpload = new FormData();
+  forbiddenRouteUpload.set("documentType", "internal_record");
+  forbiddenRouteUpload.set("file", new Blob([Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64")],
+  { type: "image/png" }), "internal.png");
+  const forbiddenRouteResponse = await fetch(`${baseUrl}/api/modules/spravki/requests/${imported.id}/documents`, {
+    method: "POST", headers: { cookie: administrator.cookie, "x-csrf-token": administrator.session.csrfToken },
+    body: forbiddenRouteUpload });
+  assert.equal(forbiddenRouteResponse.status, 422);
+  assert.match((await forbiddenRouteResponse.json()).error.message, /не предусмотрен для выбранного маршрута/);
+  app.context.storage.transaction((tx) => repository.addDocument(imported.id, { type: "internal_record",
+    originalName: "Не-должен-попасть-в-ZIP.png", mimeType: "image/png", sizeBytes: 4,
+    sha256: "9".repeat(64), pageCount: 1 }, 1, "spravki/nonexistent-internal-only.png", {}, tx));
+
+  details = await (await fetch(`${baseUrl}/api/modules/spravki/requests/${imported.id}`,
+    { headers: { cookie: administrator.cookie } })).json();
+  const savedResponse = await fetch(`${baseUrl}/api/modules/spravki/requests/${imported.id}/reception`, {
+    method: "PUT", headers: jsonHeaders(administrator), body: JSON.stringify({ version: details.version,
+      categories: [], values: { private_note: "Не передавать контрагенту" }, documentsChecked: true,
+      routeType: "external", routeConfirmed: true, partnerClinicId: partner.id, comment: "HTTP-приёмка контрагента" }) });
+  if (savedResponse.status !== 200) assert.fail(await savedResponse.text());
+  details = await savedResponse.json();
+  assert.equal(details.workflowStage, "reception_in_progress");
+  assert.equal(details.readiness.ready, true);
+
+  const partnerTextResponse = await fetch(`${baseUrl}/api/modules/spravki/requests/${imported.id}/partner-text`,
+    { headers: { cookie: administrator.cookie } });
+  assert.equal(partnerTextResponse.status, 200);
+  const partnerText = (await partnerTextResponse.json()).text;
+  assert.match(partnerText, /Иванов Иван Иванович/);
+  assert.match(partnerText, /Фактический адрес: г\. Тестоград/);
+  assert.doesNotMatch(partnerText, /Не передавать контрагенту/);
+
+  const exportResponse = await fetch(`${baseUrl}/api/modules/spravki/requests/${imported.id}/partner-exports`, {
+    method: "POST", headers: jsonHeaders(administrator), body: JSON.stringify({ version: details.version }) });
+  if (exportResponse.status !== 200) assert.fail(await exportResponse.text());
+  details = await exportResponse.json();
+  assert.equal(details.partnerExports.length, 1);
+  assert.equal(details.partnerExports[0].manifest.files.some((item) => /Не-должен-попасть/.test(item.name)), false);
+  const zipResponse = await fetch(`${baseUrl}/api/modules/spravki/partner-exports/${details.partnerExports[0].id}/download`,
+    { headers: { cookie: administrator.cookie } });
+  assert.equal(zipResponse.status, 200);
+  assert.match(zipResponse.headers.get("content-type"), /application\/zip/);
+  const zip = Buffer.from(await zipResponse.arrayBuffer());
+  assert.equal(zip.subarray(0, 2).toString("ascii"), "PK");
+
+  details = await postAction(administrator, imported.id, "send_to_partner", { version: details.version });
+  assert.equal(details.workflowStage, "external_sent");
+  const firstChargeId = details.partnerChargeId;
+  assert.ok(firstChargeId);
+  let finance = await (await fetch(`${baseUrl}/api/modules/spravki/finance`,
+    { headers: { cookie: administrator.cookie } })).json();
+  let partnerFinance = finance.partners.find((item) => Number(item.id) === Number(partner.id));
+  assert.equal(partnerFinance.chargedMinor, 550000);
+  assert.equal(partnerFinance.balanceMinor, 550000);
+  assert.equal(partnerFinance.ledger.filter((item) => item.operationType === "charge").length, 1);
+
+  details = await postAction(administrator, imported.id, "partner_waiting_receipt", { version: details.version });
+  assert.equal(details.workflowStage, "external_waiting_receipt");
+  details = await postAction(administrator, imported.id, "partner_received", { version: details.version });
+  assert.equal(details.workflowStage, "external_received");
+
+  const paymentResponse = await fetch(`${baseUrl}/api/modules/spravki/partners/${partner.id}/payments`, {
+    method: "POST", headers: jsonHeaders(administrator), body: JSON.stringify({ amountMinor: 200000,
+      occurredAt: "2026-08-13T12:00:00.000Z", comment: "Частичная оплата HTTP" }) });
+  if (paymentResponse.status !== 200) assert.fail(await paymentResponse.text());
+  finance = await paymentResponse.json();
+  partnerFinance = finance.partners.find((item) => Number(item.id) === Number(partner.id));
+  assert.equal(partnerFinance.balanceMinor, 350000);
+  const payment = partnerFinance.ledger.find((item) => item.operationType === "payment");
+  assert.ok(payment);
+  const reversalResponse = await fetch(`${baseUrl}/api/modules/spravki/partner-ledger/${payment.id}/reverse`, {
+    method: "POST", headers: jsonHeaders(administrator), body: JSON.stringify({ reason: "Ошибочная оплата HTTP" }) });
+  if (reversalResponse.status !== 200) assert.fail(await reversalResponse.text());
+  finance = await reversalResponse.json();
+  partnerFinance = finance.partners.find((item) => Number(item.id) === Number(partner.id));
+  assert.equal(partnerFinance.balanceMinor, 550000);
+  assert.equal(partnerFinance.ledger.filter((item) => item.operationType === "charge").length, 1);
+  assert.equal(partnerFinance.ledger.find((item) => Number(item.id) === Number(payment.id)).isReversed, true);
+  assert.equal(repository.request(imported.id).partnerChargeId, firstChargeId);
 });

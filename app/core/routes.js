@@ -1,6 +1,6 @@
 import { readJson } from "./http/body.js";
 import { json, noContent } from "./http/response.js";
-import { createBackup } from "./storage/backup.js";
+import { createFullBackup } from "./storage/backup.js";
 
 export function registerCoreRoutes(router, context) {
   const { storage, auth, platform, registry, config, events } = context;
@@ -11,7 +11,7 @@ export function registerCoreRoutes(router, context) {
   router.post("/api/auth/login", async ({ req, res }) => {
     const input = await readJson(req);
     const result = auth.login(input.username, input.password);
-    auth.setCookie(res, result.token);
+    auth.setCookie(res, result.token, result.session.expiresAt);
     return platform.sessionView(result.session);
   }, { auth: false });
 
@@ -46,7 +46,7 @@ export function registerCoreRoutes(router, context) {
     return { ok: true };
   }, { permission: "platform.settings.manage" });
   router.post("/api/admin/backup", ({ session, requestId }) => {
-    const file = createBackup(storage, config.backupDir, "ui");
+    const file = createFullBackup(storage, config, "ui");
     context.audit.record({ actorUserId: session.user.id, action: "backup.created", moduleId: "platform", entityType: "backup", details: { file: file.split(/[\\/]/).pop() }, requestId });
     return { file: file.split(/[\\/]/).pop() };
   }, { permission: "platform.backup.manage" });

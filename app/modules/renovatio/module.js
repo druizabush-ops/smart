@@ -4,7 +4,10 @@ import { RenovatioRepository } from "./repository.js";
 import { RenovatioService } from "./service.js";
 import { registerRoutes } from "./routes.js";
 
-const PUBLIC_API_METHODS = new Set(["getAppointments", "getAppointmentServices", "getPayments", "getPaymentsSummary", "getInvoices", "getInvoiceServices"]);
+const PUBLIC_API_METHODS = new Set([
+  "getAppointments", "getAppointmentServices", "getPayments", "getPaymentsSummary", "getInvoices", "getInvoiceServices",
+  "getUsers", "getServices", "getPatient"
+]);
 
 export const renovatioModule = {
   manifest,

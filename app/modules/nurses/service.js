@@ -17,6 +17,18 @@ export class NursesService {
     const comparison = optimizeNurseSchedule({ month, staff, schedule, holidays, assignments, settings, visitFacts, payroll });
     return { month, staff, schedule, holidays, assignments, settings, visitFacts, payroll, comparison };
   }
+  profitabilityCosts(input) {
+    const dateFrom=parse.date(input.dateFrom),dateTo=parse.date(input.dateTo);
+    if(dateFrom>dateTo)throw validationError("Дата начала не может быть позже даты окончания.");
+    const months=[];let cursor=dateFrom.slice(0,7);while(cursor<=dateTo.slice(0,7)){months.push(cursor);cursor=nextMonthValue(cursor);}
+    const days=new Map();
+    for(const month of months){const data=this.overview(month),procedure=new Map();
+      for(const shift of data.schedule){if(shift.workDate<dateFrom||shift.workDate>dateTo)continue;const pay=round(Number(data.settings.procedureShiftRate||0)*shiftHours(shift)/12);addDay(days,shift.workDate,"procedurePay",pay);procedure.set(shift.workDate,(procedure.get(shift.workDate)||0)+1);}
+      for(const item of data.payroll.manipulationDays){if(item.date<dateFrom||item.date>dateTo||item.staffIds.length!==1)continue;let pay=0;for(const key of ["im","iv","drip","sc"])pay+=Number(item[key]||0)*Number(data.settings.manipulationRates[key]||0);addDay(days,item.date,"manipulationPay",pay);}
+      for(const item of data.payroll.assistantDetails){if(item.workDate>=dateFrom&&item.workDate<=dateTo)addDay(days,item.workDate,"assistantPay",Number(item.pay||0));}
+    }
+    return [...days.entries()].map(([date,value])=>({date,...value,total:round(value.procedurePay+value.manipulationPay+value.assistantPay)})).sort((a,b)=>a.date.localeCompare(b.date));
+  }
   createStaff(input, context) { const value = parse.staff(input); validateRotation(value, this.repository.listStaff()); const id = this.repository.addStaff(value, context.user.id); this.record(context, "staff.created", "staff", id); return { id }; }
   updateStaff(id, input, context) {
     id = Number(id); const current = Number.isInteger(id) ? this.repository.getStaff(id) : null;
@@ -108,6 +120,9 @@ export class NursesService {
   record(context, action, entityType, entityId) { this.audit.record({ actorUserId: context.user.id, action, moduleId: "nurses", entityType, entityId, requestId: context.requestId }); }
   event(context, tx, eventType, entityId) { this.events.enqueue({ eventType, producer: "nurses", actorUserId: context.user.id, organizationId: context.user.organization_id, entityId, payload: {} }, tx); }
 }
+
+function addDay(map,date,key,value){const row=map.get(date)||{procedurePay:0,manipulationPay:0,assistantPay:0};row[key]=round(row[key]+value);map.set(date,row);}
+function nextMonthValue(month){const [y,m]=month.split("-").map(Number),d=new Date(Date.UTC(y,m,1));return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,"0")}`;}
 
 export function calculatePayroll({ staff, schedule, assignments, settings, visitFacts }) {
   const people = new Map(staff.map((v) => [Number(v.id), v]));
